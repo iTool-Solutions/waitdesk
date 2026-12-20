@@ -1,0 +1,9 @@
+# Signs confirm and unsubscribe links. Use a long random value, e.g. `openssl rand -base64 32`.
+TOKEN_SECRET=replace-with-a-long-random-string
+# Password for /admin (HTTP Basic auth, any username). Ignored when Cloudflare Access is configured.
+ADMIN_TOKEN=replace-with-an-admin-password
+# IAM user limited to ses:SendEmail. Leave empty to log emails instead of sending them.
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+# Optional: Cloudflare Turnstile secret key. Leave empty to skip the check.
+TURNSTILE_SECRET=

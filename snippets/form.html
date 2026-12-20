@@ -1,0 +1,99 @@
+<!--
+  Drop-in waitlist form. Paste into any landing page.
+  1. Set WAITLIST_API to your Worker URL and PRODUCT to the product slug.
+  2. Optional: set TURNSTILE_SITE_KEY (leave "" to skip the widget).
+  3. Add this page's origin to the product's "allowed origins" in /admin.
+-->
+<form id="waitlist-form" class="wl" novalidate>
+  <input type="email" name="email" placeholder="you@example.com" required autocomplete="email" aria-label="Email address">
+  <!-- Honeypot: hidden from people, bots fill it in -->
+  <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+  <div id="wl-turnstile"></div>
+  <button type="submit">Join the waitlist</button>
+  <p class="wl-msg" role="status" aria-live="polite"></p>
+</form>
+
+<style>
+  .wl{display:flex;flex-wrap:wrap;gap:8px;max-width:440px}
+  .wl input[type=email]{flex:1 1 220px;padding:12px 14px;border:1px solid #d6d3d1;border-radius:10px;font:inherit}
+  .wl button{padding:12px 18px;border:0;border-radius:10px;background:#1c1917;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+  .wl button[disabled]{opacity:.6;cursor:wait}
+  .wl-msg{flex-basis:100%;margin:4px 0 0;font-size:14px;line-height:1.5}
+  .wl-share{display:flex;gap:6px;margin-top:6px}
+  .wl-share input{flex:1;padding:8px 10px;border:1px solid #d6d3d1;border-radius:8px;font:13px monospace}
+  .wl-share button{padding:8px 12px;font-size:13px}
+</style>
+
+<script>
+(() => {
+  const WAITLIST_API = "https://waitdesk.example.com"; // your Worker URL
+  const PRODUCT = "acme";                                  // product slug from /admin
+  const TURNSTILE_SITE_KEY = "";                           // optional
+
+  const form = document.getElementById("waitlist-form");
+  const msg = form.querySelector(".wl-msg");
+  const btn = form.querySelector("button[type=submit]");
+  const params = new URLSearchParams(location.search);
+  let turnstileToken = "";
+
+  if (TURNSTILE_SITE_KEY) {
+    window.wlTurnstileReady = () => turnstile.render("#wl-turnstile", {
+      sitekey: TURNSTILE_SITE_KEY, size: "flexible",
+      callback: (t) => { turnstileToken = t; }, "expired-callback": () => { turnstileToken = ""; },
+    });
+    const s = document.createElement("script");
+    s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?onload=wlTurnstileReady&render=explicit";
+    s.async = true; document.head.appendChild(s);
+  }
+
+  if (params.get("waitlist") === "confirmed") {
+    msg.textContent = `You're confirmed${params.get("position") ? ` and #${params.get("position")} on the list` : ""}. We'll email you at launch.`;
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = form.email.value.trim();
+    if (!form.email.checkValidity()) { msg.textContent = "Please enter a valid email address."; return; }
+    btn.disabled = true; msg.textContent = "Joining…";
+    try {
+      const res = await fetch(`${WAITLIST_API}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          product: PRODUCT, email, website: form.website.value,
+          ref: params.get("ref") || undefined,
+          source: location.pathname,
+          utm_source: params.get("utm_source") || undefined,
+          utm_medium: params.get("utm_medium") || undefined,
+          utm_campaign: params.get("utm_campaign") || undefined,
+          "cf-turnstile-response": turnstileToken || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        const errors = { invalid_email: "Please enter a valid email address.", rate_limited: "Too many attempts. Please try again in a few minutes.", verification_failed: "Verification failed. Please try again." };
+        msg.textContent = errors[data.error] || "Something went wrong. Please try again.";
+        if (window.turnstile && TURNSTILE_SITE_KEY) turnstile.reset("#wl-turnstile");
+        return;
+      }
+      form.email.value = "";
+      if (data.status === "confirmed" && !data.position) { msg.textContent = "You're already on the list. We'll be in touch."; return; }
+      msg.textContent = data.status === "pending"
+        ? `Almost there${data.position ? ` (you're #${data.position})` : ""}. Check your inbox and click the link to confirm.`
+        : `You're on the list${data.position ? ` at #${data.position}` : ""}!`;
+      if (data.share_url) {
+        const wrap = document.createElement("div"); wrap.className = "wl-share";
+        const inp = Object.assign(document.createElement("input"), { value: data.share_url, readOnly: true });
+        const copy = Object.assign(document.createElement("button"), { type: "button", textContent: "Copy" });
+        copy.onclick = () => navigator.clipboard.writeText(data.share_url).then(() => { copy.textContent = "Copied"; });
+        wrap.append(inp, copy);
+        msg.append(document.createElement("br"), "Share your link to move up the list:", wrap);
+      }
+    } catch {
+      msg.textContent = "Couldn't reach the server. Please try again.";
+    } finally {
+      btn.disabled = false;
+    }
+  });
+})();
+</script>

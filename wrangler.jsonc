@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "waitdesk",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-20",
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": { "enabled": true }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "waitdesk",
+      // No database_id: Wrangler creates the database on first deploy and writes the id back here.
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    // AWS region where your SES sending domains are verified
+    "SES_REGION": "us-east-1",
+    // "true" = write emails to the logs instead of sending (useful before SES leaves the sandbox)
+    "SES_DRY_RUN": "false",
+    // Public URL of this Worker, used in email links, e.g. https://waitdesk.example.com
+    // Leave empty to use the URL of the incoming request.
+    "PUBLIC_BASE_URL": "",
+    // Optional: protect /admin with Cloudflare Access (recommended). Both must be set.
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
+  }
+  // Secrets: see .dev.vars.example. Set them with `npx wrangler secret put NAME`.
+}

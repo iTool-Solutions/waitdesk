@@ -1,2 +1,147 @@
 # waitdesk
-waitlists running on Cloudflare's edge
+
+**Self-hosted waitlists for all your products, running on Cloudflare's edge.**
+
+One small Cloudflare Worker collects signups for every product and idea you have. Each product gets its own sending domain, its own list and its own referral queue. Email goes out through Amazon SES from your own domains, with no per-domain limits or monthly plans.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/iTool-Solutions/waitdesk)
+
+## Why
+
+When you build several products, every one needs a waitlist, often before it has a backend, database or hosting. waitdesk gives all of them one backend:
+
+- **Works with an idea and a static page.** Paste a form snippet into any landing page and you're collecting signups.
+- **Many products, many domains.** Each product sends from its own verified domain, so sender reputation stays separate.
+- **Cheap.** D1 and Workers fit the free tier at waitlist scale, and SES costs about $0.10 per 1,000 emails.
+- **Your data.** Signups live in your own D1 database, and you can export them as CSV at any time.
+
+## Features
+
+- Double opt-in with signed confirmation links (can be turned off per product)
+- Referral positions: "you're #142, share your link to move up." A referral counts only after the friend confirms.
+- Welcome email with position and share link
+- One-click unsubscribe (RFC 8058 `List-Unsubscribe-Post`) plus a link-scanner-safe unsubscribe page
+- Bot protection: Cloudflare Turnstile (optional), honeypot field and per-IP rate limiting
+- Per-product allowed origins (CORS)
+- UTM and source tracking
+- Admin dashboard: per-product counts, signup list, CSV export, product settings
+- Admin protected by Cloudflare Access, or by a password
+- Works with `fetch()` and with plain HTML form posts (no JavaScript needed)
+
+## Quick start
+
+### Option A: Deploy button
+
+Click **Deploy to Cloudflare** above. Cloudflare copies the repo to your GitHub account, creates the D1 database, runs the migrations and asks for the secrets. You can leave the AWS keys empty at first: emails are then written to the Worker logs instead of being sent.
+
+### Option B: CLI
+
+```bash
+git clone https://github.com/iTool-Solutions/waitdesk && cd waitdesk
+npm install
+npx wrangler login
+
+openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET
+npx wrangler secret put ADMIN_TOKEN
+npx wrangler secret put AWS_ACCESS_KEY_ID        # optional at first
+npx wrangler secret put AWS_SECRET_ACCESS_KEY    # optional at first
+npx wrangler secret put TURNSTILE_SECRET         # optional
+
+npm run deploy   # creates the D1 database, applies migrations, deploys the Worker
+```
+
+Then open `https://<your-worker>/admin`, sign in with any username and your `ADMIN_TOKEN`, and add your first product.
+
+**Custom domain (recommended):** add this to `wrangler.jsonc`, set `PUBLIC_BASE_URL` to the same URL, and deploy again:
+
+```jsonc
+"routes": [{ "pattern": "waitdesk.example.com", "custom_domain": true }]
+```
+
+## Set up Amazon SES
+
+Do this once per AWS account:
+
+1. **Choose a region** and set `SES_REGION` to it. Domains are verified per region.
+2. **Request production access** (SES console → Account dashboard). Describe your use: opt-in product waitlists, double opt-in, one-click unsubscribe. Until it's approved, SES only delivers to addresses you have verified.
+3. **Turn on the account-level suppression list** for bounces and complaints.
+4. **Create an IAM user** for the Worker with only this permission:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{ "Effect": "Allow", "Action": "ses:SendEmail", "Resource": "*" }]
+}
+```
+
+## Add a product
+
+1. **Verify the domain in SES:** Identities → Create identity → Domain → Easy DKIM. Add the 3 CNAME records to your DNS. On Cloudflare DNS, keep them DNS-only (grey cloud).
+2. **Set a custom MAIL FROM domain** on the identity (e.g. `mail.acme.com`) and add the MX and SPF records it shows. This aligns SPF for DMARC.
+3. **Add a DMARC record:** TXT `_dmarc.acme.com` → `v=DMARC1; p=none; rua=mailto:you@example.com`.
+4. **Optional:** create an SES configuration set per product for separate stats.
+5. **In `/admin`,** add the product: slug, name, From address (e.g. `Acme <hello@acme.com>`), landing page URL and allowed origins.
+6. **Paste [`snippets/form.html`](snippets/form.html) into your landing page** and set `WAITLIST_API` and `PRODUCT` (plus `TURNSTILE_SITE_KEY` if you use Turnstile).
+
+## Protect /admin with Cloudflare Access (recommended)
+
+1. In Zero Trust → Access → Applications, add a **Self-hosted** application for your waitdesk domain with the path `admin`. Allow only your own email.
+2. Copy the application's **AUD tag** into `ACCESS_AUD` and your team domain (e.g. `yourteam.cloudflareaccess.com`) into `ACCESS_TEAM_DOMAIN`, then deploy.
+
+When both are set, waitdesk checks the Access JWT on every admin request and ignores `ADMIN_TOKEN`.
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/join` | Sign up. JSON or form fields: `product`, `email`; optional `ref`, `source`, `utm_source`, `utm_medium`, `utm_campaign`, `cf-turnstile-response` |
+| `GET` | `/confirm?t=…` | Confirmation link from the email |
+| `GET` / `POST` | `/unsubscribe?t=…` | GET shows a confirm button; POST unsubscribes (also the one-click target) |
+| `GET` | `/admin` | Dashboard |
+| `GET` | `/admin/api/products` | Products with counts |
+| `POST` | `/admin/api/products` | Create or update a product (JSON) |
+| `GET` | `/admin/api/signups?product=…&status=…` | List signups |
+| `GET` | `/admin/api/export?product=…&status=…` | CSV export |
+| `GET` | `/health` | Health check |
+
+Example `POST /join` response:
+
+```json
+{ "ok": true, "status": "pending", "position": 42, "ref_code": "k7mx2qpa", "share_url": "https://acme.com?ref=k7mx2qpa" }
+```
+
+Errors: `unknown_product` (404), `origin_not_allowed` (403), `invalid_email`, `verification_failed` (400), `rate_limited` (429).
+
+## How positions work
+
+Each signup's score is `id − referral_count × referral_boost`, and lower scores rank first. `referral_boost` (default 5) is set per product. A referral is credited only when the referred person confirms their email, so fake signups don't move anyone up. Unsubscribed signups are left out of positions.
+
+## Security notes
+
+- Confirm and unsubscribe links are HMAC-signed with `TOKEN_SECRET` and verified in constant time.
+- IP addresses are never stored. Rate limiting uses a keyed hash of the IP.
+- Signups are accepted only from each product's allowed origins.
+- Admin POSTs must be JSON and same-origin, which protects against CSRF when using Basic auth.
+- CSV export escapes values that would otherwise run as spreadsheet formulas.
+- The unsubscribe page needs a button press, so mail-security link scanners can't unsubscribe people. One-click POSTs from mail clients still work.
+
+## Local development
+
+```bash
+cp .dev.vars.example .dev.vars   # leave AWS keys empty → emails are logged, not sent
+npm run db:migrate:local
+npm run dev
+npm run check                    # regenerate types + typecheck
+```
+
+## Roadmap
+
+- Broadcast emails to confirmed signups from `/admin` (launch announcements)
+- SES bounce and complaint webhooks (SNS → Worker) to mark bad addresses in D1
+- Optional webhooks to your app on confirm
+
+Issues and pull requests are welcome. This is maintained as a side project, so responses may be slow.
+
+## License
+
+[MIT](LICENSE)

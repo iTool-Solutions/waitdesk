@@ -1,0 +1,69 @@
+{
+  "name": "waitdesk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted waitlists for all your products on Cloudflare Workers, D1 and Amazon SES: double opt-in, referral positions, per-product sending domains.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iTool-Solutions/waitdesk.git"
+  },
+  "keywords": [
+    "waitlist",
+    "cloudflare-workers",
+    "d1",
+    "amazon-ses",
+    "self-hosted",
+    "double-opt-in",
+    "referral"
+  ],
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "types": "wrangler types --strict-vars=false --env-file .dev.vars.example",
+    "typecheck": "tsc",
+    "check": "npm run types && npm run typecheck",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote"
+  },
+  "dependencies": {
+    "aws4fetch": "^1.0.20",
+    "jose": "^6.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.176.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "DB": {
+        "description": "Stores products and signups. Created automatically."
+      },
+      "TOKEN_SECRET": {
+        "description": "Long random string that signs confirm and unsubscribe links. Generate one with `openssl rand -base64 32`."
+      },
+      "ADMIN_TOKEN": {
+        "description": "Password for **/admin** (HTTP Basic auth, any username). Ignored if you later set up Cloudflare Access."
+      },
+      "AWS_ACCESS_KEY_ID": {
+        "description": "Access key of an IAM user allowed only `ses:SendEmail`. Leave empty to log emails instead of sending."
+      },
+      "AWS_SECRET_ACCESS_KEY": {
+        "description": "Secret for the IAM user above. Leave empty to log emails instead of sending."
+      },
+      "TURNSTILE_SECRET": {
+        "description": "Optional [Turnstile](https://developers.cloudflare.com/turnstile/) secret key for bot protection."
+      },
+      "SES_REGION": {
+        "description": "AWS region where your SES domains are verified."
+      },
+      "SES_DRY_RUN": {
+        "description": "Set to `true` to log emails instead of sending them."
+      },
+      "PUBLIC_BASE_URL": {
+        "description": "Public URL of this Worker, used in email links. Leave empty to use the request URL."
+      }
+    }
+  }
+}

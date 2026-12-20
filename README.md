@@ -52,17 +52,26 @@ npm run deploy   # deploys the Worker (creating the D1 database on first run), t
 
 Then open `https://<your-worker>/admin`, sign in with any username and your `ADMIN_TOKEN`, and add your first product.
 
-**Custom domain (recommended):** add this to `wrangler.jsonc`, set `PUBLIC_BASE_URL` to the same URL, and deploy again:
+**Custom domain (recommended):** add this to `wrangler.jsonc` and deploy again, then set `PUBLIC_BASE_URL` to the same URL in the dashboard:
 
 ```jsonc
 "routes": [{ "pattern": "waitdesk.example.com", "custom_domain": true }]
 ```
 
+## Configuration
+
+All settings live in the Worker's dashboard (**Settings → Variables and Secrets**), not in `wrangler.jsonc`. `keep_vars` is on, so redeploys don't overwrite them. Every setting and its default is listed in [`.dev.vars.example`](.dev.vars.example).
+
+- **Secrets** (type *Secret*): `TOKEN_SECRET`, `ADMIN_TOKEN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `TURNSTILE_SECRET`
+- **Settings** (type *Text*): `SES_REGION` (default `us-east-1`), `SES_DRY_RUN`, `PUBLIC_BASE_URL`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`
+
+Always store AWS keys as **Secret**, never as Text: Text values are visible to anyone with dashboard access.
+
 ## Set up Amazon SES
 
 Do this once per AWS account:
 
-1. **Choose a region** and set `SES_REGION` to it. Domains are verified per region.
+1. **Choose a region** and set `SES_REGION` to it. Domains, configuration sets and production access are all per region, so `SES_REGION` must match the region where you set them up.
 2. **Request production access** (SES console → Account dashboard). Describe your use: opt-in product waitlists, double opt-in, one-click unsubscribe. Until it's approved, SES only delivers to addresses you have verified.
 3. **Turn on the account-level suppression list** for bounces and complaints.
 4. **Create an IAM user** for the Worker with only this permission:
@@ -86,7 +95,7 @@ Do this once per AWS account:
 ## Protect /admin with Cloudflare Access (recommended)
 
 1. In Zero Trust → Access → Applications, add a **Self-hosted** application for your waitdesk domain with the path `admin`. Allow only your own email.
-2. Copy the application's **AUD tag** into `ACCESS_AUD` and your team domain (e.g. `yourteam.cloudflareaccess.com`) into `ACCESS_TEAM_DOMAIN`, then deploy.
+2. In the dashboard, set `ACCESS_AUD` to the application's **AUD tag** and `ACCESS_TEAM_DOMAIN` to your team domain (e.g. `yourteam.cloudflareaccess.com`).
 
 When both are set, waitdesk checks the Access JWT on every admin request and ignores `ADMIN_TOKEN`.
 

@@ -16,10 +16,11 @@ export async function sendEmail(env: Env, product: Product, msg: OutgoingEmail):
     return true;
   }
 
+  const region = env.SES_REGION || "us-east-1";
   const aws = new AwsClient({
     accessKeyId: env.AWS_ACCESS_KEY_ID,
     secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
-    region: env.SES_REGION,
+    region,
     service: "ses",
   });
 
@@ -43,14 +44,14 @@ export async function sendEmail(env: Env, product: Product, msg: OutgoingEmail):
   if (product.reply_to) body.ReplyToAddresses = [product.reply_to];
   if (product.ses_config_set) body.ConfigurationSetName = product.ses_config_set;
 
-  const res = await aws.fetch(`https://email.${env.SES_REGION}.amazonaws.com/v2/email/outbound-emails`, {
+  const res = await aws.fetch(`https://email.${region}.amazonaws.com/v2/email/outbound-emails`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
 
   if (!res.ok) {
-    log("error", "email.ses_failed", { product: product.slug, status: res.status, detail: (await res.text()).slice(0, 500) });
+    log("error", "email.ses_failed", { product: product.slug, region, status: res.status, detail: (await res.text()).slice(0, 500) });
     return false;
   }
   log("info", "email.sent", { product: product.slug, subject: msg.subject });

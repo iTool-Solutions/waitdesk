@@ -47,7 +47,7 @@ npx wrangler secret put AWS_ACCESS_KEY_ID        # optional at first
 npx wrangler secret put AWS_SECRET_ACCESS_KEY    # optional at first
 npx wrangler secret put TURNSTILE_SECRET         # optional
 
-npm run deploy   # creates the D1 database, applies migrations, deploys the Worker
+npm run deploy   # deploys the Worker (creating the D1 database on first run), then applies migrations
 ```
 
 Then open `https://<your-worker>/admin`, sign in with any username and your `ADMIN_TOKEN`, and add your first product.

@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "deploy": "wrangler deploy && wrangler d1 migrations apply DB --remote",
     "types": "wrangler types --strict-vars=false --env-file .dev.vars.example",
     "typecheck": "tsc",
     "check": "npm run types && npm run typecheck",

@@ -20,6 +20,7 @@ When you build several products, every one needs a waitlist, often before it has
 - Double opt-in with signed confirmation links (can be turned off per product)
 - Referral positions: "you're #142, share your link to move up." A referral counts only after the friend confirms.
 - Welcome email with position and share link
+- Per-product email branding and copy (logo, brand color, subjects, text, footer) with live preview and test sends
 - One-click unsubscribe (RFC 8058 `List-Unsubscribe-Post`) plus a link-scanner-safe unsubscribe page
 - Bot protection: Cloudflare Turnstile (optional), honeypot field and per-IP rate limiting
 - Per-product allowed origins (CORS)
@@ -92,6 +93,19 @@ Do this once per AWS account:
 5. **In `/admin`,** add the product: slug, name, From address (e.g. `Acme <hello@acme.com>`), landing page URL and allowed origins.
 6. **Paste [`snippets/form.html`](snippets/form.html) into your landing page** and set `WAITLIST_API` and `PRODUCT` (plus `TURNSTILE_SITE_KEY` if you use Turnstile).
 
+## Customize emails per product
+
+In `/admin`, open a product's settings and scroll to **Emails**:
+
+- **Brand color:** used for the button and the email's top border. Text on the button switches between dark and light automatically for contrast.
+- **Logo URL** (https): shown instead of the product name at the top.
+- **Text:** subject, heading, message and button label for the confirmation email; subject, heading, message and share prompt for the welcome email; and a footer. For commercial email, put your company name and postal address in the footer.
+- **Placeholders** work in every text field: `{{product}}`, `{{position}}`, `{{share_url}}`, `{{referral_boost}}`.
+- **Formatting:** plain text only. Blank lines start new paragraphs, and URLs become links. HTML is shown as text, never rendered.
+- **Defaults:** any empty field uses the built-in default, shown in grey as the field's placeholder.
+
+The preview updates as you type. **Send test** emails both messages to any address, using the *saved* settings. With SES in sandbox mode, that address must be verified in SES.
+
 ## Protect /admin with Cloudflare Access (recommended)
 
 1. In Zero Trust → Access → Applications, add a **Self-hosted** application for your waitdesk domain with the path `admin`. Allow only your own email.
@@ -111,6 +125,8 @@ When both are set, waitdesk checks the Access JWT on every admin request and ign
 | `POST` | `/admin/api/products` | Create or update a product (JSON) |
 | `GET` | `/admin/api/signups?product=…&status=…` | List signups |
 | `GET` | `/admin/api/export?product=…&status=…` | CSV export |
+| `POST` | `/admin/api/preview` | Render an email from unsaved product settings (`type`: `confirm` or `welcome`) |
+| `POST` | `/admin/api/test-email` | Send both emails to `to` using the saved settings for `slug` |
 | `GET` | `/health` | Health check |
 
 Example `POST /join` response:

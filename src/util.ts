@@ -10,6 +10,17 @@ export interface Product {
   ses_config_set: string | null;
   double_opt_in: number;
   referral_boost: number;
+  brand_color: string | null;
+  logo_url: string | null;
+  confirm_subject: string | null;
+  confirm_heading: string | null;
+  confirm_body: string | null;
+  confirm_button: string | null;
+  welcome_subject: string | null;
+  welcome_heading: string | null;
+  welcome_body: string | null;
+  welcome_share_text: string | null;
+  footer_text: string | null;
 }
 
 export interface Signup {

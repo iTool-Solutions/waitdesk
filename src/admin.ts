@@ -1,6 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { clip, json, log, normalizeEmail, safeEqual, type Product } from "./util";
 import { ADMIN_HTML } from "./admin-page";
+import { confirmEmail, EMAIL_DEFAULTS, EMAIL_FIELDS, sendEmail, welcomeEmail } from "./email";
 
 let jwks: ReturnType<typeof createRemoteJWKSet> | null = null; // caches public keys only, no request state
 
@@ -58,39 +59,118 @@ function validUrl(v: unknown): string | null {
   try { return new URL(s).protocol.startsWith("http") ? s : null; } catch { return null; }
 }
 
+type ProductInput = Omit<Product, "id">;
+
+const LIMITS: Record<(typeof EMAIL_FIELDS)[number], number> = {
+  confirm_subject: 150, confirm_heading: 150, confirm_body: 2000, confirm_button: 40,
+  welcome_subject: 150, welcome_heading: 150, welcome_body: 2000, welcome_share_text: 500, footer_text: 500,
+};
+
+/** Validates the product form. `forPreview` relaxes the fields that don't affect rendering. */
+function parseProductInput(b: Record<string, unknown>, forPreview = false): { error: string } | { value: ProductInput } {
+  const slug = clip(b.slug, 40) ?? (forPreview ? "preview" : null);
+  const name = clip(b.name, 80);
+  const from = clip(b.from_email, 200) ?? (forPreview ? "Preview <preview@example.com>" : null);
+  if (!slug || !SLUG_RE.test(slug)) return { error: "slug must be 2-40 chars: a-z, 0-9, -" };
+  if (!name) return { error: "name required" };
+  const fromAddr = from?.match(/<([^>]+)>/)?.[1] ?? from;
+  if (!from || !normalizeEmail(fromAddr)) return { error: 'from_email must look like "Name <hello@domain.com>"' };
+
+  const origins = Array.isArray(b.allowed_origins) ? b.allowed_origins : [];
+  if (!origins.every(validOrigin)) return { error: "allowed_origins must be origins like https://example.com" };
+
+  const replyTo = clip(b.reply_to, 200);
+  if (replyTo && !normalizeEmail(replyTo)) return { error: "reply_to must be an email address" };
+
+  const brandColor = clip(b.brand_color, 7);
+  if (brandColor && !/^#[0-9a-f]{6}$/i.test(brandColor)) return { error: "brand_color must be a hex color like #4f46e5" };
+
+  const logo = clip(b.logo_url, 500);
+  if (logo) {
+    try { if (new URL(logo).protocol !== "https:") throw 0; } catch { return { error: "logo_url must be an https:// image URL" }; }
+  }
+
+  const email = Object.fromEntries(EMAIL_FIELDS.map((f) => {
+    const v = typeof b[f] === "string" ? (b[f] as string).replace(/\r\n/g, "\n").trim().slice(0, LIMITS[f]) : "";
+    return [f, v || null];
+  })) as Record<(typeof EMAIL_FIELDS)[number], string | null>;
+
+  return {
+    value: {
+      slug, name, from_email: from, reply_to: replyTo, site_url: validUrl(b.site_url),
+      allowed_origins: JSON.stringify(origins), confirm_redirect_url: validUrl(b.confirm_redirect_url),
+      ses_config_set: clip(b.ses_config_set, 64), double_opt_in: b.double_opt_in === false ? 0 : 1,
+      referral_boost: Number.isInteger(b.referral_boost) ? Math.max(0, Math.min(1000, b.referral_boost as number)) : 5,
+      brand_color: brandColor, logo_url: logo, ...email,
+    },
+  };
+}
+
+const PRODUCT_COLS = [
+  "slug", "name", "from_email", "reply_to", "site_url", "allowed_origins", "confirm_redirect_url", "ses_config_set",
+  "double_opt_in", "referral_boost", "brand_color", "logo_url", ...EMAIL_FIELDS,
+] as const;
+
 async function upsertProduct(req: Request, env: Env): Promise<Response> {
   const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!b) return json({ error: "invalid_json" }, 400);
+  const parsed = parseProductInput(b);
+  if ("error" in parsed) return json({ error: parsed.error }, 400);
+  const v = parsed.value;
 
-  const slug = clip(b.slug, 40);
-  const name = clip(b.name, 80);
-  const from = clip(b.from_email, 200);
-  if (!slug || !SLUG_RE.test(slug)) return json({ error: "slug must be 2-40 chars: a-z, 0-9, -" }, 400);
-  if (!name) return json({ error: "name required" }, 400);
-  const fromAddr = from?.match(/<([^>]+)>/)?.[1] ?? from;
-  if (!from || !normalizeEmail(fromAddr)) return json({ error: 'from_email must look like "Name <hello@domain.com>"' }, 400);
-
-  const origins = Array.isArray(b.allowed_origins) ? b.allowed_origins : [];
-  if (!origins.every(validOrigin)) return json({ error: "allowed_origins must be origins like https://example.com" }, 400);
-
-  const replyTo = clip(b.reply_to, 200);
-  if (replyTo && !normalizeEmail(replyTo)) return json({ error: "reply_to must be an email address" }, 400);
-
-  const boost = Number.isInteger(b.referral_boost) ? Math.max(0, Math.min(1000, b.referral_boost as number)) : 5;
-
+  const placeholders = PRODUCT_COLS.map((_, i) => `?${i + 1}`).join(", ");
+  const updates = PRODUCT_COLS.slice(1).map((c, i) => `${c} = ?${i + 2}`).join(", ");
   const row = await env.DB.prepare(
-    `INSERT INTO products (slug, name, from_email, reply_to, site_url, allowed_origins, confirm_redirect_url, ses_config_set, double_opt_in, referral_boost)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-     ON CONFLICT (slug) DO UPDATE SET name = ?2, from_email = ?3, reply_to = ?4, site_url = ?5, allowed_origins = ?6,
-       confirm_redirect_url = ?7, ses_config_set = ?8, double_opt_in = ?9, referral_boost = ?10
-     RETURNING *`,
-  ).bind(
-    slug, name, from, replyTo, validUrl(b.site_url), JSON.stringify(origins),
-    validUrl(b.confirm_redirect_url), clip(b.ses_config_set, 64), b.double_opt_in === false ? 0 : 1, boost,
-  ).first<Product>();
+    `INSERT INTO products (${PRODUCT_COLS.join(", ")}) VALUES (${placeholders})
+     ON CONFLICT (slug) DO UPDATE SET ${updates} RETURNING *`,
+  ).bind(...PRODUCT_COLS.map((c) => v[c])).first<Product>();
 
-  log("info", "admin.product_saved", { slug });
+  log("info", "admin.product_saved", { slug: v.slug });
   return json({ ok: true, product: row });
+}
+
+function sampleLinks(url: URL, p: ProductInput) {
+  const base = url.origin;
+  return {
+    confirmUrl: `${base}/confirm?t=preview`,
+    unsubscribeUrl: `${base}/unsubscribe?t=preview`,
+    shareUrl: p.site_url ? `${p.site_url}${p.site_url.includes("?") ? "&" : "?"}ref=k7mx2qpa` : null,
+  };
+}
+
+/** Renders an email from unsaved form values so the admin can preview it. */
+async function previewEmail(req: Request, url: URL): Promise<Response> {
+  const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!b) return json({ error: "invalid_json" }, 400);
+  const parsed = parseProductInput(b, true);
+  if ("error" in parsed) return json({ error: parsed.error }, 400);
+  const p = { id: 0, ...parsed.value };
+  const l = sampleLinks(url, p);
+  const msg = b.type === "welcome"
+    ? welcomeEmail(p, "you@example.com", 42, l.shareUrl, l.unsubscribeUrl)
+    : confirmEmail(p, "you@example.com", l.confirmUrl, l.unsubscribeUrl);
+  return json({ subject: msg.subject, html: msg.html, text: msg.text });
+}
+
+/** Sends both emails, using the saved settings, to one address. */
+async function sendTestEmails(req: Request, url: URL, env: Env): Promise<Response> {
+  const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const to = normalizeEmail(b?.to);
+  if (!to) return json({ error: "Enter a valid recipient email" }, 400);
+  const p = await env.DB.prepare("SELECT * FROM products WHERE slug = ?").bind(clip(b?.slug, 40)).first<Product>();
+  if (!p) return json({ error: "Save the product first" }, 404);
+  const l = sampleLinks(url, p);
+  const results = [];
+  for (const msg of [
+    confirmEmail(p, to, l.confirmUrl, l.unsubscribeUrl),
+    welcomeEmail(p, to, 42, l.shareUrl, l.unsubscribeUrl),
+  ]) {
+    msg.subject = `[Test] ${msg.subject}`;
+    results.push(await sendEmail(env, p, msg));
+  }
+  const dryRun = env.SES_DRY_RUN === "true" || !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY;
+  if (results.every(Boolean)) return json({ ok: true, dry_run: dryRun });
+  return json({ error: "SES rejected the email. Check the Worker logs (email.ses_failed) for the reason." }, 502);
 }
 
 async function listProducts(env: Env): Promise<Response> {
@@ -200,5 +280,8 @@ export async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext)
   if (path === "/admin/api/products" && req.method === "POST") return upsertProduct(req, env);
   if (path === "/admin/api/signups" && req.method === "GET") return listSignups(url, env);
   if (path === "/admin/api/export" && req.method === "GET") return exportCsv(url, env, ctx);
+  if (path === "/admin/api/email-defaults" && req.method === "GET") return json(EMAIL_DEFAULTS);
+  if (path === "/admin/api/preview" && req.method === "POST") return previewEmail(req, url);
+  if (path === "/admin/api/test-email" && req.method === "POST") return sendTestEmails(req, url, env);
   return json({ error: "not_found" }, 404);
 }

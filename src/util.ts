@@ -23,6 +23,21 @@ export interface Product {
   footer_text: string | null;
 }
 
+export interface Form {
+  id: number;
+  product_id: number;
+  slug: string;
+  name: string;
+  active: number;
+  fields: string;     // JSON: {"email":"required","phone":"optional"}
+  notify_to: string;  // JSON array of addresses
+  send_receipt: number;
+  receipt_subject: string | null;
+  receipt_body: string | null;
+  success_redirect_url: string | null;
+  created_at: string;
+}
+
 export interface Signup {
   id: number;
   product_id: number;

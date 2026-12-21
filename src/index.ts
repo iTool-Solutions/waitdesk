@@ -1,5 +1,7 @@
 import { handleAdmin } from "./admin";
-import { corsHeaders, handleConfirm, handleJoin, handleUnsubscribe, originKnown } from "./public";
+import { handleSubmit } from "./forms";
+import { corsHeaders, originKnown } from "./guard";
+import { handleConfirm, handleJoin, handleUnsubscribe } from "./public";
 import { json, log } from "./util";
 
 export default {
@@ -13,13 +15,13 @@ export default {
         return json({ ok: false, error: "server_not_configured" }, 500);
       }
 
-      if (path === "/join") {
+      if (path === "/join" || path === "/submit") {
         if (req.method === "OPTIONS") {
           const origin = req.headers.get("origin");
           if (origin && (await originKnown(env, origin))) return new Response(null, { status: 204, headers: corsHeaders(origin) });
           return new Response(null, { status: 403 });
         }
-        if (req.method === "POST") return await handleJoin(req, env, ctx);
+        if (req.method === "POST") return path === "/join" ? await handleJoin(req, env, ctx) : await handleSubmit(req, env, ctx);
         return json({ ok: false, error: "method_not_allowed" }, 405);
       }
 

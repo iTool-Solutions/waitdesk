@@ -1,4 +1,5 @@
 import { confirmEmail, sendEmail, welcomeEmail } from "./email";
+import { baseUrl, corsHeaders, readBody, verifyTurnstile, wantsHtml as wantsHtmlReply } from "./guard";
 import {
   clip, escapeHtml, hashIp, json, log, normalizeEmail, parseOrigins, randomCode,
   signToken, simplePage, verifyToken, type Product, type Signup,
@@ -6,10 +7,6 @@ import {
 
 const MAX_SIGNUPS_PER_IP_PER_10_MIN = 5;
 const RESEND_AFTER_MINUTES = 10;
-
-function baseUrl(env: Env, req: Request): string {
-  return (env.PUBLIC_BASE_URL || new URL(req.url).origin).replace(/\/$/, "");
-}
 
 function shareUrl(p: Product, code: string): string | null {
   if (!p.site_url) return null;
@@ -28,51 +25,6 @@ export async function position(env: Env, p: Product, signupId: number): Promise<
      WHERE s.product_id = ?3 AND s.status != 'unsubscribed' AND (s.id - s.referral_count * ?1) < me.score`,
   ).bind(p.referral_boost, signupId, p.id).first<{ pos: number }>();
   return row?.pos ?? 1;
-}
-
-/** Is this origin allowed by any product? Used for CORS preflight, where no body is available. */
-export async function originKnown(env: Env, origin: string): Promise<boolean> {
-  const row = await env.DB.prepare(
-    "SELECT 1 AS ok FROM products, json_each(products.allowed_origins) WHERE json_each.value = ? LIMIT 1",
-  ).bind(origin).first();
-  return !!row;
-}
-
-export function corsHeaders(origin: string): Record<string, string> {
-  return {
-    "access-control-allow-origin": origin,
-    "access-control-allow-methods": "POST, OPTIONS",
-    "access-control-allow-headers": "content-type",
-    "access-control-max-age": "86400",
-    vary: "Origin",
-  };
-}
-
-async function readBody(req: Request): Promise<Record<string, unknown>> {
-  const ct = req.headers.get("content-type") || "";
-  if (ct.includes("application/json")) {
-    const v = await req.json().catch(() => ({}));
-    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
-  }
-  if (ct.includes("form")) {
-    const fd = await req.formData();
-    const out: Record<string, unknown> = {};
-    fd.forEach((v, k) => { if (typeof v === "string") out[k] = v; });
-    return out;
-  }
-  return {};
-}
-
-async function verifyTurnstile(env: Env, token: unknown, ip: string | null): Promise<boolean> {
-  if (!env.TURNSTILE_SECRET) return true; // Turnstile not configured
-  if (typeof token !== "string" || !token) return false;
-  const form = new FormData();
-  form.append("secret", env.TURNSTILE_SECRET);
-  form.append("response", token);
-  if (ip) form.append("remoteip", ip);
-  const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: form });
-  const data = (await res.json().catch(() => ({}))) as { success?: boolean };
-  return data.success === true;
 }
 
 async function sendConfirm(env: Env, req: Request, p: Product, s: { id: number; email: string }): Promise<void> {
@@ -108,7 +60,7 @@ export async function handleJoin(req: Request, env: Env, ctx: ExecutionContext):
   const url = new URL(req.url);
   const body = await readBody(req);
   const origin = req.headers.get("origin");
-  const wantsHtml = (req.headers.get("accept") || "").includes("text/html") && !origin?.startsWith("null");
+  const wantsHtml = wantsHtmlReply(req);
 
   const product = await getProduct(env, clip(body.product ?? url.searchParams.get("product"), 64));
   if (!product) return json({ ok: false, error: "unknown_product" }, 404);
@@ -130,7 +82,7 @@ export async function handleJoin(req: Request, env: Env, ctx: ExecutionContext):
   };
 
   // Honeypot: bots fill hidden fields. Pretend success.
-  if (clip(body.website)) return respond({ ok: true, status: "pending" });
+  if (clip(body.website) || Array.isArray(body.website)) return respond({ ok: true, status: "pending" });
 
   const email = normalizeEmail(body.email);
   if (!email) return json({ ok: false, error: "invalid_email" }, 400, cors);

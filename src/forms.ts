@@ -1,8 +1,8 @@
 // Generic forms: POST /submit stores any form's fields as one JSON object per submission.
 import { alertEmail, receiptEmail, sendEmail } from "./email";
 import { baseUrl, corsHeaders, readBody, verifyTurnstile, wantsHtml } from "./guard";
-import { getProduct } from "./public";
-import { clip, hashIp, json, log, normalizeEmail, parseOrigins, type Form, type Product } from "./util";
+import { getProduct, handleJoin } from "./public";
+import { clip, hashIp, json, log, normalizeEmail, parseOrigins, type Form, type Product, type Signup } from "./util";
 
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_FIELDS = 50;
@@ -126,12 +126,14 @@ function cleanMeta(raw: unknown, body: Record<string, unknown>, referer: string 
   return Object.keys(out).length ? out : null;
 }
 
-async function getForm(env: Env, productId: number, slug: string | null): Promise<Form | null> {
+export const WAITLIST_SLUG = "waitlist";
+
+export async function getForm(env: Env, productId: number, slug: string | null): Promise<Form | null> {
   if (!slug) return null;
   return env.DB.prepare("SELECT * FROM forms WHERE product_id = ? AND slug = ?").bind(productId, slug).first<Form>();
 }
 
-function parseList(raw: string): string[] {
+export function parseList(raw: string): string[] {
   try {
     const v = JSON.parse(raw);
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
@@ -144,8 +146,8 @@ async function notify(
   env: Env, req: Request, p: Product, f: Form,
   s: { id: number; email: string | null; name: string | null; data: Record<string, unknown>; meta: Record<string, string> | null },
 ): Promise<void> {
-  const adminUrl = `${baseUrl(env, req)}/admin`;
-  for (const to of parseList(f.notify_to)) {
+  const adminUrl = `${baseUrl(env, req)}/admin#/products/${encodeURIComponent(p.slug)}/forms/${encodeURIComponent(f.slug)}`;
+  for (const to of f.alerts_enabled ? parseList(f.notify_to) : []) {
     await sendEmail(env, p, alertEmail(p, f, to, s, adminUrl));
   }
 
@@ -192,6 +194,15 @@ export async function handleSubmit(req: Request, env: Env, ctx: ExecutionContext
   const form = await getForm(env, product.id, clip(body.form, 64));
   if (!form) return json({ ok: false, error: "unknown_form" }, 404, cors);
   if (!form.active) return json({ ok: false, error: "form_inactive" }, 410, cors);
+
+  // The waitlist is a form too: run the signup flow, with data.email as the address and the rest as extra fields.
+  if (form.kind === "waitlist") {
+    if (!isJson) return handleJoin(req, env, ctx, body);
+    const data = body.data && typeof body.data === "object" && !Array.isArray(body.data) ? { ...(body.data as Record<string, unknown>) } : {};
+    const email = data.email ?? body.email;
+    delete data.email;
+    return handleJoin(req, env, ctx, { ...body, email, data });
+  }
 
   const respond = (id: number | null): Response => {
     if (html) {
@@ -246,4 +257,21 @@ export async function handleSubmit(req: Request, env: Env, ctx: ExecutionContext
   );
   log("info", "submit.created", { product: product.slug, form: form.slug });
   return respond(row.id);
+}
+
+/** Team alert for a confirmed waitlist signup, when the product's waitlist has alerts switched on. */
+export async function notifyWaitlistSignup(env: Env, req: Request, p: Product, signupId: number): Promise<void> {
+  const f = await getForm(env, p.id, WAITLIST_SLUG);
+  if (!f || !f.alerts_enabled || !parseList(f.notify_to).length) return;
+  const s = await env.DB.prepare("SELECT * FROM signups WHERE id = ?").bind(signupId).first<Signup & { source: string | null; utm_source: string | null; utm_medium: string | null; utm_campaign: string | null }>();
+  if (!s) return;
+  let extra: Record<string, unknown> = {};
+  try { extra = s.extra ? JSON.parse(s.extra) : {}; } catch { /* ignore */ }
+  const meta: Record<string, string> = {};
+  for (const k of ["source", "utm_source", "utm_medium", "utm_campaign"] as const) if (s[k]) meta[k] = s[k]!;
+  const adminUrl = `${baseUrl(env, req)}/admin#/products/${encodeURIComponent(p.slug)}/forms/${WAITLIST_SLUG}`;
+  const name = typeof extra.name === "string" ? extra.name : null;
+  for (const to of parseList(f.notify_to)) {
+    await sendEmail(env, p, alertEmail(p, f, to, { id: s.id, email: s.email, name, data: { email: s.email, ...extra }, meta: Object.keys(meta).length ? meta : null }, adminUrl));
+  }
 }

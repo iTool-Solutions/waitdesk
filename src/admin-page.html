@@ -78,55 +78,58 @@
   </tr></thead><tbody></tbody></table>
 </section>
 
-<!-- ===== Product: signups and forms ===== -->
+<!-- ===== Product: its forms (the waitlist is the first one) ===== -->
 <section data-view="product" hidden>
   <div class="crumbs"><a href="#/">Products</a></div>
   <div class="head">
     <h1 id="p-title"></h1>
-    <a class="btn ghost" id="p-edit" href="#">Edit product settings</a>
+    <div class="row"><a class="btn ghost" id="p-edit" href="#">Product settings</a><a class="btn" id="add-form" href="#">Add form</a></div>
   </div>
-  <nav class="tabs"><a id="tab-signups" href="#">Waitlist signups</a><a id="tab-forms" href="#">Forms</a></nav>
-
-  <div id="pane-signups">
-    <div class="row" style="margin-bottom:12px">
-      <select id="status-filter"><option value="">All statuses</option><option>confirmed</option><option>pending</option><option>unsubscribed</option></select>
-      <a id="export" class="btn ghost" href="#">Export CSV</a>
-    </div>
-    <table id="signups"><thead><tr>
-      <th>Email</th><th>Status</th><th class="num">Referrals</th><th>Source</th><th>Joined</th>
-    </tr></thead><tbody></tbody></table>
-    <div class="row" style="margin-top:10px"><button class="ghost" id="more" type="button" hidden>Load more</button></div>
-  </div>
-
-  <div id="pane-forms" hidden>
-    <div class="row" style="justify-content:space-between;margin-bottom:12px">
-      <p class="muted" style="margin:0">Contact, feature request and other forms. Each submission's fields are stored as they were sent.</p>
-      <a class="btn" id="add-form" href="#">Add form</a>
-    </div>
-    <table id="forms"><thead><tr>
-      <th>Form</th><th class="num">New</th><th class="num">Total</th><th>Alerts to</th><th>Confirmation email</th><th>Status</th>
-    </tr></thead><tbody></tbody></table>
-  </div>
+  <p class="muted" style="margin:-8px 0 12px">The waitlist and your other forms. Open one to see what people sent.</p>
+  <table id="forms"><thead><tr>
+    <th>Form</th><th>Type</th><th>Entries</th><th>Team alerts</th><th>Status</th>
+  </tr></thead><tbody></tbody></table>
 </section>
 
-<!-- ===== Add / edit product ===== -->
-<section data-view="product-edit" hidden>
-  <div class="crumbs" id="pe-crumbs"></div>
-  <div class="head"><h1 id="pe-title">Add a product</h1></div>
-  <form class="grid" id="product-form">
-    <label>Slug (used in the form)<input name="slug" required pattern="[a-z0-9][a-z0-9\-]{1,39}" placeholder="acme"></label>
-    <label>Name<input name="name" required placeholder="Acme"></label>
-    <label>From address (domain verified in SES)<input name="from_email" required placeholder="Acme &lt;hello@acme.com&gt;"></label>
-    <label>Reply-to (optional)<input name="reply_to" type="email" placeholder="you@example.com"></label>
-    <label>Landing page URL (used for share links)<input name="site_url" type="url" placeholder="https://acme.com"></label>
-    <label>After-confirm redirect (optional)<input name="confirm_redirect_url" type="url" placeholder="https://acme.com/thanks"></label>
-    <label class="full">Allowed origins, one per line (sites allowed to post signups and forms)<textarea name="allowed_origins" rows="2" placeholder="https://acme.com&#10;https://www.acme.com"></textarea></label>
-    <label>SES configuration set (optional)<input name="ses_config_set" placeholder="acme"></label>
+<!-- ===== Waitlist signups ===== -->
+<section data-view="waitlist" hidden>
+  <div class="crumbs" id="wl-crumbs"></div>
+  <div class="head">
+    <h1 id="wl-title">Waitlist</h1>
+    <div class="row"><a id="export" class="btn ghost" href="#">Export CSV</a><a class="btn ghost" id="wl-edit" href="#">Edit waitlist</a></div>
+  </div>
+  <div class="row" style="margin-bottom:12px">
+    <select id="status-filter"><option value="">All statuses</option><option>confirmed</option><option>pending</option><option>unsubscribed</option></select>
+  </div>
+  <table id="signups"><thead><tr>
+    <th>Email</th><th>Status</th><th class="num">Referrals</th><th>Details</th><th>Joined</th>
+  </tr></thead><tbody></tbody></table>
+  <div class="row" style="margin-top:10px"><button class="ghost" id="more" type="button" hidden>Load more</button></div>
+</section>
+
+<!-- ===== Edit waitlist ===== -->
+<section data-view="waitlist-edit" hidden>
+  <div class="crumbs" id="we-crumbs"></div>
+  <div class="head"><h1>Edit waitlist</h1></div>
+  <form class="grid" id="waitlist-form">
+    <label class="full check"><input name="active" type="checkbox" checked> Accept new signups</label>
+    <p class="hint">When off, <code>/join</code> answers <code>form_inactive</code>. Useful for products that only need a contact form.</p>
+
+    <div class="section">Extra fields</div>
+    <p class="hint">Email is always collected. Pick the standard fields the signup form asks for; the page can also send any other fields, and they're stored with the signup. When someone joins again, their answers are updated.</p>
+    <div class="fields" id="we-fields"></div>
+
+    <div class="section">Team alert</div>
+    <label class="full check"><input name="alerts_enabled" type="checkbox"> Email the team for each confirmed signup</label>
+    <label class="full alerts-only">Send to, one per line<textarea name="notify_to" rows="2" placeholder="you@example.com"></textarea></label>
+
+    <div class="section">Options</div>
+    <label class="full check"><input name="double_opt_in" type="checkbox" checked> Require email confirmation (double opt-in, recommended)</label>
     <label>Referral boost (places per confirmed referral)<input name="referral_boost" type="number" min="0" max="1000" value="5"></label>
+    <label>After-confirm redirect (optional)<input name="confirm_redirect_url" type="url" placeholder="https://acme.com/thanks"></label>
+
     <div class="section">Waitlist emails</div>
-    <p class="hint">Leave any field empty to use the default shown in grey. Placeholders: <code>{{product}}</code> <code>{{position}}</code> <code>{{share_url}}</code> <code>{{referral_boost}}</code>. Blank lines start new paragraphs; links are clickable.</p>
-    <label>Brand color (button and top border)<span class="color"><input type="color" id="brand-picker" value="#1c1917"><input name="brand_color" placeholder="#1c1917" maxlength="7"></span></label>
-    <label>Logo URL (https, shown instead of the name)<input name="logo_url" type="url" placeholder="https://acme.com/logo.png"></label>
+    <p class="hint">Leave any field empty to use the default shown in grey. Placeholders: <code>{{product}}</code> <code>{{position}}</code> <code>{{share_url}}</code> <code>{{referral_boost}}</code>. Blank lines start new paragraphs; links are clickable. Brand color and logo are in product settings.</p>
     <label>Confirmation subject<input name="confirm_subject" maxlength="150"></label>
     <label>Confirmation heading<input name="confirm_heading" maxlength="150"></label>
     <label class="full">Confirmation message<textarea name="confirm_body" rows="3" maxlength="2000"></textarea></label>
@@ -149,8 +152,27 @@
       <iframe id="pv-frame" sandbox title="Email preview"></iframe>
     </div>
     <p class="hint" id="test-msg"></p>
-    <div class="section">Options</div>
-    <label class="full check"><input name="double_opt_in" type="checkbox" checked> Require email confirmation (double opt-in, recommended)</label>
+    <div class="full row"><button type="submit">Save waitlist</button><a class="btn ghost" id="we-cancel" href="#">Cancel</a></div>
+    <div class="full msg" id="we-msg"></div>
+  </form>
+</section>
+
+<!-- ===== Add / edit product ===== -->
+<section data-view="product-edit" hidden>
+  <div class="crumbs" id="pe-crumbs"></div>
+  <div class="head"><h1 id="pe-title">Add a product</h1></div>
+  <form class="grid" id="product-form">
+    <label>Slug (used in your forms)<input name="slug" required pattern="[a-z0-9][a-z0-9\-]{1,39}" placeholder="acme"></label>
+    <label>Name<input name="name" required placeholder="Acme"></label>
+    <label>From address (domain verified in SES)<input name="from_email" required placeholder="Acme &lt;hello@acme.com&gt;"></label>
+    <label>Reply-to (optional)<input name="reply_to" type="email" placeholder="you@example.com"></label>
+    <label>Landing page URL (used for share links and redirects)<input name="site_url" type="url" placeholder="https://acme.com"></label>
+    <label>SES configuration set (optional)<input name="ses_config_set" placeholder="acme"></label>
+    <label class="full">Allowed origins, one per line (sites allowed to post signups and forms)<textarea name="allowed_origins" rows="2" placeholder="https://acme.com&#10;https://www.acme.com"></textarea></label>
+    <div class="section">Branding (used in every email)</div>
+    <label>Brand color (button and top border)<span class="color"><input type="color" id="brand-picker" value="#1c1917"><input name="brand_color" placeholder="#1c1917" maxlength="7"></span></label>
+    <label>Logo URL (https, shown instead of the name)<input name="logo_url" type="url" placeholder="https://acme.com/logo.png"></label>
+    <p class="hint">Waitlist options and emails are under the product's Waitlist, in its forms list.</p>
     <div class="full row"><button type="submit">Save product</button><a class="btn ghost" id="pe-cancel" href="#/">Cancel</a></div>
     <div class="full msg" id="pe-msg"></div>
   </form>
@@ -170,7 +192,8 @@
     <div class="fields" id="fe-fields"></div>
 
     <div class="section">Team alert</div>
-    <label class="full">Email these addresses for each new submission, one per line (replying answers the person directly)<textarea name="notify_to" rows="2" placeholder="you@example.com"></textarea></label>
+    <label class="full check"><input name="alerts_enabled" type="checkbox" checked> Email the team for each new submission (replying answers the person directly)</label>
+    <label class="full alerts-only">Send to, one per line<textarea name="notify_to" rows="2" placeholder="you@example.com"></textarea></label>
     <label class="full">After submit, send people to (plain HTML forms only; default is the landing page)<input name="success_redirect_url" type="url" placeholder="https://acme.com/thanks"></label>
 
     <div class="section">Confirmation email to the person who submitted</div>
@@ -224,6 +247,13 @@
 </section>
 
 </main>
+
+<!-- Signup popup -->
+<dialog id="signup-dialog">
+  <div class="dh"><strong id="sg-title"></strong><button class="ghost" data-close type="button">Close</button></div>
+  <div class="db"><dl class="kv" id="sg-fields"></dl></div>
+  <div class="df"><a class="btn" id="sg-reply" href="#">Email them</a></div>
+</dialog>
 
 <!-- Submission popup -->
 <dialog id="sub-dialog">
@@ -307,11 +337,12 @@ async function route() {
     if (parts[0] !== "products" || !parts[1]) return await productsView();
     if (parts[1] === "new") return await productEditView(null);
     const slug = parts[1];
-    if (parts.length === 2) return await productView(slug, "signups");
+    if (parts.length === 2) return await productView(slug);
     if (parts[2] === "edit") return await productEditView(slug);
     if (parts[2] === "forms") {
-      if (parts.length === 3) return await productView(slug, "forms");
+      if (parts.length === 3) return await productView(slug);
       if (parts[3] === "new") return await formEditView(slug, null);
+      if (parts[3] === "waitlist") return parts[4] === "edit" ? await waitlistEditView(slug) : await waitlistView(slug);
       if (parts[4] === "edit") return await formEditView(slug, parts[3]);
       return await inboxView(slug, parts[3]);
     }
@@ -335,21 +366,48 @@ async function productsView() {
   }
 }
 
-// ---------- Product: signups + forms ----------
+// ---------- Product: its forms ----------
 let current = null, offset = 0;
-async function productView(slug, tab) {
+async function productView(slug) {
   show("product");
   current = await productBySlug(slug);
   $("#p-title").textContent = current.name;
   $("#p-edit").href = "#/products/" + enc(slug) + "/edit";
-  $("#tab-signups").href = "#/products/" + enc(slug);
-  $("#tab-forms").href = "#/products/" + enc(slug) + "/forms";
   $("#add-form").href = "#/products/" + enc(slug) + "/forms/new";
-  $("#tab-signups").classList.toggle("on", tab === "signups");
-  $("#tab-forms").classList.toggle("on", tab === "forms");
-  $("#pane-signups").hidden = tab !== "signups";
-  $("#pane-forms").hidden = tab !== "forms";
-  if (tab === "signups") await loadSignups(true); else await renderForms(slug);
+  const forms = await loadForms(slug);
+  const tb = $("#forms tbody"); tb.replaceChildren();
+  for (const f of forms) {
+    const wl = f.kind === "waitlist";
+    const tr = el("tr", undefined, "click");
+    const name = el("td"); name.append(el("strong", f.name), el("div", f.slug, "muted"));
+    const type = el("td"); type.append(el("span", wl ? "Waitlist" : "Form", "pill " + (wl ? "new" : "")));
+    const entries = wl ? f.confirmed + " confirmed · " + f.pending + " pending" : f.new_count + " new · " + f.total_count + " total";
+    const to = JSON.parse(f.notify_to || "[]");
+    const alerts = f.alerts_enabled && to.length ? to.join(", ") : "Off";
+    const st = el("td"); st.append(el("span", f.active ? "on" : "off", "pill " + (f.active ? "confirmed" : "archived")));
+    tr.append(name, type, el("td", entries), el("td", alerts, "muted clip"), st);
+    tr.onclick = () => { location.hash = "#/products/" + enc(slug) + "/forms/" + enc(f.slug); };
+    tb.append(tr);
+  }
+  if (forms.length < 2) emptyRow(tb, 5, "No other forms yet. Use Add form to create a contact or feature request form.");
+}
+
+// ---------- Waitlist signups ----------
+async function waitlistView(slug) {
+  show("waitlist");
+  current = await productBySlug(slug);
+  const base = "#/products/" + enc(slug);
+  crumbs($("#wl-crumbs"), [["Products", "#/"], [current.name, base]]);
+  $("#wl-title").textContent = current.name + " waitlist";
+  $("#wl-edit").href = base + "/forms/waitlist/edit";
+  await loadSignups(true);
+}
+
+function signupDetails(s) {
+  const e = s.extra || {};
+  const first = e.name || e.company || Object.values(e)[0];
+  const src = [s.source, s.utm_source].filter(Boolean).join(" / ");
+  return [first ? (Array.isArray(first) ? first.join(", ") : String(first)) : "", src].filter(Boolean).join(" · ");
 }
 
 async function loadSignups(reset) {
@@ -361,8 +419,9 @@ async function loadSignups(reset) {
   const { signups } = await api("/admin/api/signups?" + q);
   const tb = $("#signups tbody");
   for (const s of signups) {
-    const tr = el("tr"); const stc = el("td"); stc.append(el("span", s.status, "pill " + s.status));
-    tr.append(el("td", s.email), stc, el("td", s.referral_count, "num"), el("td", [s.source, s.utm_source].filter(Boolean).join(" / ")), el("td", when(s.created_at)));
+    const tr = el("tr", undefined, "click"); const stc = el("td"); stc.append(el("span", s.status, "pill " + s.status));
+    tr.append(el("td", s.email), stc, el("td", s.referral_count, "num"), el("td", signupDetails(s), "muted clip"), el("td", when(s.created_at)));
+    tr.onclick = () => openSignup(s);
     tb.append(tr);
   }
   if (reset && !signups.length) emptyRow(tb, 5, "No signups yet.");
@@ -372,37 +431,48 @@ async function loadSignups(reset) {
 $("#status-filter").onchange = () => loadSignups(true);
 $("#more").onclick = () => loadSignups(false);
 
-async function renderForms(slug) {
-  const forms = await loadForms(slug);
-  const tb = $("#forms tbody"); tb.replaceChildren();
-  if (!forms.length) return emptyRow(tb, 6, "No forms yet. Use Add form to create a contact or feature request form.");
-  for (const f of forms) {
-    const tr = el("tr", undefined, "click");
-    const name = el("td"); name.append(el("strong", f.name), el("div", f.slug, "muted"));
-    const st = el("td"); st.append(el("span", f.active ? "active" : "paused", "pill " + (f.active ? "confirmed" : "archived")));
-    tr.append(name, el("td", f.new_count, "num"), el("td", f.total_count, "num"),
-      el("td", JSON.parse(f.notify_to || "[]").join(", ") || "None", "muted clip"), el("td", f.send_receipt ? "On" : "Off"), st);
-    tr.onclick = () => { location.hash = "#/products/" + enc(slug) + "/forms/" + enc(f.slug); };
-    tb.append(tr);
-  }
+function openSignup(s) {
+  $("#sg-title").textContent = s.email;
+  const dl = $("#sg-fields"); dl.replaceChildren();
+  const rows = [["status", s.status], ["referrals", s.referral_count], ["ref code", s.ref_code]];
+  for (const [k, v] of Object.entries(s.extra || {})) rows.push([k, Array.isArray(v) ? v.join(", ") : v]);
+  for (const k of ["source", "utm_source", "utm_medium", "utm_campaign"]) if (s[k]) rows.push([k.replace("_", " "), s[k]]);
+  rows.push(["joined", when(s.created_at)]);
+  if (s.confirmed_at) rows.push(["confirmed", when(s.confirmed_at)]);
+  if (s.unsubscribed_at) rows.push(["unsubscribed", when(s.unsubscribed_at)]);
+  for (const [k, v] of rows) dl.append(el("dt", k), el("dd", String(v)));
+  $("#sg-reply").href = "mailto:" + s.email;
+  $("#sg-reply").hidden = s.status === "unsubscribed";
+  $("#signup-dialog").showModal();
 }
 
-// ---------- Add / edit product ----------
+// ---------- Product input helpers ----------
 const EMAIL_FIELDS = ["confirm_subject","confirm_heading","confirm_body","confirm_button","welcome_subject","welcome_heading","welcome_body","welcome_share_text","footer_text"];
-const TEXT_FIELDS = ["slug","name","from_email","reply_to","site_url","confirm_redirect_url","ses_config_set","brand_color","logo_url", ...EMAIL_FIELDS];
-let editingProduct = null;
+const PRODUCT_TEXT = ["slug","name","from_email","reply_to","site_url","confirm_redirect_url","ses_config_set","brand_color","logo_url", ...EMAIL_FIELDS];
+const BASIC_TEXT = ["slug","name","from_email","reply_to","site_url","ses_config_set","brand_color","logo_url"];
 
+/** A saved product as the body POST /admin/api/products expects, so a save on one screen keeps the other screen's values. */
+function productInput(p) {
+  const b = {};
+  for (const k of PRODUCT_TEXT) b[k] = p ? (p[k] ?? "") : "";
+  b.referral_boost = p ? p.referral_boost : 5;
+  b.double_opt_in = p ? !!p.double_opt_in : true;
+  b.allowed_origins = p ? JSON.parse(p.allowed_origins || "[]") : [];
+  return b;
+}
+
+// ---------- Add / edit product (basics and branding) ----------
+let editingProduct = null;
 async function productEditView(slug) {
   show("product-edit");
   const f = $("#product-form");
-  f.reset(); setMsg($("#pe-msg"), ""); $("#test-msg").textContent = "";
+  f.reset(); setMsg($("#pe-msg"), "");
   editingProduct = slug ? await productBySlug(slug) : null;
   f.elements.slug.readOnly = !!editingProduct;
   if (editingProduct) {
     const p = editingProduct;
-    for (const k of [...TEXT_FIELDS, "referral_boost"]) f.elements[k].value = p[k] ?? "";
+    for (const k of BASIC_TEXT) f.elements[k].value = p[k] ?? "";
     f.elements.allowed_origins.value = JSON.parse(p.allowed_origins || "[]").join("\n");
-    f.elements.double_opt_in.checked = !!p.double_opt_in;
     $("#pe-title").textContent = "Edit " + p.name;
     crumbs($("#pe-crumbs"), [["Products", "#/"], [p.name, "#/products/" + enc(p.slug)], ["Settings"]]);
     $("#pe-cancel").href = "#/products/" + enc(p.slug);
@@ -411,20 +481,15 @@ async function productEditView(slug) {
     crumbs($("#pe-crumbs"), [["Products", "#/"], ["New product"]]);
     $("#pe-cancel").href = "#/";
   }
-  syncPicker(); renderPreview();
-}
-
-function productBody(f) {
-  const body = Object.fromEntries(TEXT_FIELDS.map((k) => [k, f.elements[k].value.trim()]));
-  body.referral_boost = Number(f.referral_boost.value || 5);
-  body.double_opt_in = f.double_opt_in.checked;
-  body.allowed_origins = f.allowed_origins.value.split(/\s+/).map((s) => s.trim().replace(/\/$/, "")).filter(Boolean);
-  return body;
+  syncPicker();
 }
 
 $("#product-form").onsubmit = async (e) => {
   e.preventDefault();
-  const body = productBody(e.target);
+  const f = e.target;
+  const body = productInput(editingProduct);
+  for (const k of BASIC_TEXT) body[k] = f.elements[k].value.trim();
+  body.allowed_origins = f.allowed_origins.value.split(/\s+/).map((s) => s.trim().replace(/\/$/, "")).filter(Boolean);
   try {
     await post("/admin/api/products", body);
     await loadProducts();
@@ -433,42 +498,110 @@ $("#product-form").onsubmit = async (e) => {
   } catch (err) { setMsg($("#pe-msg"), "Couldn't save: " + err.message, true); }
 };
 
+const picker = $("#brand-picker");
+function syncPicker() { const v = $("#product-form").elements.brand_color.value.trim(); if (/^#[0-9a-f]{6}$/i.test(v)) picker.value = v; }
+picker.oninput = () => { $("#product-form").elements.brand_color.value = picker.value; };
+$("#product-form").elements.brand_color.addEventListener("input", syncPicker);
+
+// ---------- Edit waitlist ----------
+let weProduct = null, weForm = null;
+function fieldPickers(box, prefix, keys) {
+  box.replaceChildren();
+  for (const [key, label] of keys) {
+    const l = el("label"); l.append(el("span", label));
+    const s = el("select"); s.name = prefix + key;
+    for (const [v, t] of [["", "Not used"], ["optional", "Optional"], ["required", "Required"]]) { const o = el("option", t); o.value = v; s.append(o); }
+    l.append(s); box.append(l);
+  }
+}
+
+function syncAlerts(form) {
+  const on = form.alerts_enabled.checked;
+  form.querySelectorAll(".alerts-only").forEach((n) => { n.hidden = !on; });
+}
+
+async function waitlistEditView(slug) {
+  show("waitlist-edit");
+  const f = $("#waitlist-form");
+  f.reset(); setMsg($("#we-msg"), ""); $("#test-msg").textContent = "";
+  weProduct = await productBySlug(slug);
+  weForm = (await loadForms(slug)).find((x) => x.kind === "waitlist") || { active: 1, fields: "{}", notify_to: "[]", alerts_enabled: 0 };
+  const base = "#/products/" + enc(slug);
+  crumbs($("#we-crumbs"), [["Products", "#/"], [weProduct.name, base], ["Waitlist", base + "/forms/waitlist"], ["Settings"]]);
+  $("#we-cancel").href = base + "/forms/waitlist";
+  f.active.checked = !!weForm.active;
+  const rules = JSON.parse(weForm.fields || "{}");
+  for (const [key] of STANDARD) if (key !== "email") f.elements["we_" + key].value = rules[key] || "";
+  f.alerts_enabled.checked = !!weForm.alerts_enabled;
+  f.notify_to.value = JSON.parse(weForm.notify_to || "[]").join("\n");
+  syncAlerts(f);
+  f.double_opt_in.checked = !!weProduct.double_opt_in;
+  f.referral_boost.value = weProduct.referral_boost;
+  f.confirm_redirect_url.value = weProduct.confirm_redirect_url || "";
+  for (const k of EMAIL_FIELDS) f.elements[k].value = weProduct[k] ?? "";
+  renderPreview();
+}
+
+/** The product body with the waitlist screen's values on top. */
+function waitlistProductBody() {
+  const f = $("#waitlist-form");
+  const body = productInput(weProduct);
+  for (const k of EMAIL_FIELDS) body[k] = f.elements[k].value.trim();
+  body.confirm_redirect_url = f.confirm_redirect_url.value.trim();
+  body.referral_boost = Number(f.referral_boost.value || 5);
+  body.double_opt_in = f.double_opt_in.checked;
+  return body;
+}
+
+$("#waitlist-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const fields = {};
+  for (const [key] of STANDARD) if (key !== "email") { const v = f.elements["we_" + key].value; if (v) fields[key] = v; }
+  try {
+    await post("/admin/api/products", waitlistProductBody());
+    await post("/admin/api/forms", {
+      product: weProduct.slug, slug: "waitlist", kind: "waitlist", name: weForm.name || "Waitlist", active: f.active.checked, fields,
+      alerts_enabled: f.alerts_enabled.checked,
+      notify_to: f.notify_to.value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean),
+    });
+    await loadProducts();
+    toast("Saved the waitlist");
+    location.hash = "#/products/" + enc(weProduct.slug) + "/forms/waitlist";
+  } catch (err) { setMsg($("#we-msg"), "Couldn't save: " + err.message, true); }
+};
+$("#waitlist-form").alerts_enabled.addEventListener("change", () => syncAlerts($("#waitlist-form")));
+
 let pvType = "confirm", pvTimer = null;
 function schedulePreview() { clearTimeout(pvTimer); pvTimer = setTimeout(renderPreview, 250); }
 async function renderPreview() {
-  const body = { ...productBody($("#product-form")), type: pvType, allowed_origins: [] };
-  if (!body.name) body.name = "Your product";
+  if (!weProduct) return;
+  const body = { ...waitlistProductBody(), type: pvType, allowed_origins: [] };
   try {
     const r = await post("/admin/api/preview", body);
     $("#pv-subject").textContent = r.subject;
     $("#pv-frame").srcdoc = r.html;
   } catch (err) { $("#pv-subject").textContent = "Preview unavailable: " + err.message; }
 }
-$$("#product-form .preview .bar button[data-type]").forEach((b) => b.onclick = () => {
+$$("#waitlist-form .preview .bar button[data-type]").forEach((b) => b.onclick = () => {
   pvType = b.dataset.type;
-  $$("#product-form .preview .bar button[data-type]").forEach((x) => x.classList.toggle("on", x === b));
+  $$("#waitlist-form .preview .bar button[data-type]").forEach((x) => x.classList.toggle("on", x === b));
   renderPreview();
 });
-$("#product-form").addEventListener("input", schedulePreview);
-
-const picker = $("#brand-picker");
-function syncPicker() { const v = $("#product-form").elements.brand_color.value.trim(); if (/^#[0-9a-f]{6}$/i.test(v)) picker.value = v; }
-picker.oninput = () => { $("#product-form").elements.brand_color.value = picker.value; schedulePreview(); };
-$("#product-form").elements.brand_color.addEventListener("input", syncPicker);
+$("#waitlist-form").addEventListener("input", schedulePreview);
 
 api("/admin/api/email-defaults").then((d) => {
-  const f = $("#product-form");
+  const f = $("#waitlist-form");
   for (const k of EMAIL_FIELDS) f.elements[k].placeholder = d[k];
-  f.elements.brand_color.placeholder = d.brand_color;
+  $("#product-form").elements.brand_color.placeholder = d.brand_color;
 }).catch(() => {});
 
 $("#test-btn").onclick = async () => {
-  const f = $("#product-form"), out = $("#test-msg");
+  const out = $("#test-msg");
   const to = $("#test-to").value.trim();
-  if (!editingProduct) { out.textContent = "Save the product first."; return; }
   out.textContent = "Sending…";
   try {
-    const r = await post("/admin/api/test-email", { slug: editingProduct.slug, to });
+    const r = await post("/admin/api/test-email", { slug: weProduct.slug, to });
     out.textContent = r.dry_run ? "Dry-run mode: both emails were written to the Worker logs, not sent." : "Sent both emails to " + to + ". Test emails use your saved settings, so save first if you changed anything.";
   } catch (err) { out.textContent = "Couldn't send: " + err.message; }
 };
@@ -477,16 +610,8 @@ $("#test-btn").onclick = async () => {
 const STANDARD = [["name","Name"],["email","Email"],["phone","Phone"],["subject","Subject"],["company","Company"],["description","Description"]];
 let feProduct = null, feForm = null;
 
-function buildFieldPickers() {
-  const box = $("#fe-fields"); box.replaceChildren();
-  for (const [key, label] of STANDARD) {
-    const l = el("label"); l.append(el("span", label));
-    const s = el("select"); s.name = "field_" + key;
-    for (const [v, t] of [["", "Not used"], ["optional", "Optional"], ["required", "Required"]]) { const o = el("option", t); o.value = v; s.append(o); }
-    l.append(s); box.append(l);
-  }
-}
-buildFieldPickers();
+fieldPickers($("#fe-fields"), "field_", STANDARD);
+fieldPickers($("#we-fields"), "we_", STANDARD.filter(([k]) => k !== "email"));
 
 function syncReceipt() {
   const f = $("#form-form"), on = f.send_receipt.checked, email = f.elements.field_email;
@@ -513,20 +638,22 @@ async function formEditView(slug, formSlug) {
     const rules = JSON.parse(feForm.fields || "{}");
     for (const [key] of STANDARD) f.elements["field_" + key].value = rules[key] || "";
     f.notify_to.value = JSON.parse(feForm.notify_to || "[]").join("\n");
+    f.alerts_enabled.checked = !!feForm.alerts_enabled;
     f.success_redirect_url.value = feForm.success_redirect_url || "";
     f.send_receipt.checked = !!feForm.send_receipt;
     f.receipt_subject.value = feForm.receipt_subject || "";
     f.receipt_body.value = feForm.receipt_body || "";
     $("#fe-title").textContent = "Edit " + feForm.name;
-    crumbs($("#fe-crumbs"), [["Products", "#/"], [feProduct.name, base], ["Forms", base + "/forms"], [feForm.name, base + "/forms/" + enc(feForm.slug)], ["Settings"]]);
+    crumbs($("#fe-crumbs"), [["Products", "#/"], [feProduct.name, base], [feForm.name, base + "/forms/" + enc(feForm.slug)], ["Settings"]]);
     $("#fe-cancel").href = base + "/forms/" + enc(feForm.slug);
   } else {
     f.elements.field_email.value = "required"; f.elements.field_name.value = "optional"; f.elements.field_description.value = "required";
     $("#fe-title").textContent = "Add a form";
-    crumbs($("#fe-crumbs"), [["Products", "#/"], [feProduct.name, base], ["Forms", base + "/forms"], ["New form"]]);
+    crumbs($("#fe-crumbs"), [["Products", "#/"], [feProduct.name, base], ["New form"]]);
     $("#fe-cancel").href = base + "/forms";
   }
   syncReceipt();
+  syncAlerts(f);
   renderEmbed();
   renderReceiptPreview();
 }
@@ -539,6 +666,7 @@ function formBody(f) {
     slug: f.slug.value.trim(),
     name: f.elements.name.value.trim(),
     active: f.active.checked,
+    alerts_enabled: f.alerts_enabled.checked,
     fields,
     notify_to: f.notify_to.value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean),
     success_redirect_url: f.success_redirect_url.value.trim(),
@@ -577,6 +705,7 @@ $("#form-form").onsubmit = async (e) => {
   } catch (err) { setMsg($("#fe-msg"), "Couldn't save: " + err.message, true); }
 };
 $("#form-form").send_receipt.addEventListener("change", syncReceipt);
+$("#form-form").alerts_enabled.addEventListener("change", () => syncAlerts($("#form-form")));
 
 let fePvTimer = null;
 async function renderReceiptPreview() {
@@ -608,7 +737,7 @@ async function inboxView(slug, formSlug) {
   inForm = (await loadForms(slug)).find((x) => x.slug === formSlug);
   if (!inForm) throw new Error("Form not found: " + formSlug);
   const base = "#/products/" + enc(slug);
-  crumbs($("#in-crumbs"), [["Products", "#/"], [inProduct.name, base], ["Forms", base + "/forms"]]);
+  crumbs($("#in-crumbs"), [["Products", "#/"], [inProduct.name, base]]);
   $("#in-title").textContent = inForm.name + (inForm.active ? "" : " (paused)");
   $("#in-edit").href = base + "/forms/" + enc(formSlug) + "/edit";
   await loadSubs(true);

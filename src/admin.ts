@@ -128,6 +128,12 @@ async function upsertProduct(req: Request, env: Env): Promise<Response> {
      ON CONFLICT (slug) DO UPDATE SET ${updates} RETURNING *`,
   ).bind(...PRODUCT_COLS.map((c) => v[c])).first<Product>();
 
+  // Every product has a waitlist row in forms (on/off, extra fields, alerts).
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO forms (product_id, slug, name, kind, fields, send_receipt, alerts_enabled)
+     VALUES (?, 'waitlist', 'Waitlist', 'waitlist', '{}', 0, 0)`,
+  ).bind(row!.id).run();
+
   log("info", "admin.product_saved", { slug: v.slug });
   return json({ ok: true, product: row });
 }
@@ -189,7 +195,7 @@ async function listProducts(env: Env): Promise<Response> {
   return json({ products: results });
 }
 
-const SIGNUP_COLS = "s.id, s.email, s.status, s.ref_code, s.referral_count, s.source, s.utm_source, s.utm_medium, s.utm_campaign, s.created_at, s.confirmed_at, s.unsubscribed_at";
+const SIGNUP_COLS = "s.id, s.email, s.status, s.ref_code, s.referral_count, s.source, s.utm_source, s.utm_medium, s.utm_campaign, s.created_at, s.confirmed_at, s.unsubscribed_at, s.extra";
 
 function signupFilter(url: URL): { where: string; binds: unknown[] } | null {
   const slug = url.searchParams.get("product");
@@ -212,28 +218,40 @@ async function listSignups(url: URL, env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
     `SELECT ${SIGNUP_COLS} FROM signups s JOIN products p ON p.id = s.product_id
      WHERE ${f.where} ORDER BY s.id DESC LIMIT ? OFFSET ?`,
-  ).bind(...f.binds, limit, offset).all();
-  return json({ signups: results, limit, offset });
+  ).bind(...f.binds, limit, offset).all<Record<string, unknown>>();
+  const signups = results.map((r) => {
+    let extra: unknown = null;
+    try { extra = typeof r.extra === "string" ? JSON.parse(r.extra) : null; } catch { /* ignore */ }
+    return { ...r, extra };
+  });
+  return json({ signups, limit, offset });
 }
 
 function csvCell(v: unknown): string {
   if (v === null || v === undefined) return "";
-  let s = String(v);
+  let s = Array.isArray(v) ? v.map(String).join("; ") : String(v);
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // avoid spreadsheet formula injection
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-function exportCsv(url: URL, env: Env, ctx: ExecutionContext): Response {
+async function exportCsv(url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
   const f = signupFilter(url);
   if (!f) return json({ error: "product required" }, 400);
   const cols = ["id", "email", "status", "ref_code", "referral_count", "source", "utm_source", "utm_medium", "utm_campaign", "created_at", "confirmed_at", "unsubscribed_at"];
+  // One column per extra field key seen on this product's signups.
+  const { results: keyRows } = await env.DB.prepare(
+    `SELECT DISTINCT j.key AS k FROM signups s JOIN products p ON p.id = s.product_id, json_each(s.extra) j
+     WHERE p.slug = ? AND s.extra IS NOT NULL ORDER BY j.key`,
+  ).bind(f.binds[0]).all<{ k: string }>();
+  const extraKeys = keyRows.map((r) => r.k);
+  const header = [...cols, ...extraKeys.map((k) => (cols.includes(k) ? `extra.${k}` : k))];
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
   const enc = new TextEncoder();
 
   const pump = async () => {
     try {
-      await writer.write(enc.encode(cols.join(",") + "\n"));
+      await writer.write(enc.encode(header.map(csvCell).join(",") + "\n"));
       let lastId = 0;
       for (;;) {
         const { results } = await env.DB.prepare(
@@ -241,7 +259,12 @@ function exportCsv(url: URL, env: Env, ctx: ExecutionContext): Response {
            WHERE ${f.where} AND s.id > ? ORDER BY s.id LIMIT 1000`,
         ).bind(...f.binds, lastId).all<Record<string, unknown>>();
         if (!results.length) break;
-        await writer.write(enc.encode(results.map((r) => cols.map((c) => csvCell(r[c])).join(",")).join("\n") + "\n"));
+        const lines = results.map((r) => {
+          let extra: Record<string, unknown> = {};
+          try { extra = typeof r.extra === "string" ? JSON.parse(r.extra) : {}; } catch { /* ignore */ }
+          return [...cols.map((c) => r[c]), ...extraKeys.map((k) => extra[k])].map(csvCell).join(",");
+        });
+        await writer.write(enc.encode(lines.join("\n") + "\n"));
         lastId = Number(results[results.length - 1].id);
       }
       await writer.close();
@@ -282,7 +305,7 @@ export async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext)
   if (path === "/admin/api/products" && req.method === "GET") return listProducts(env);
   if (path === "/admin/api/products" && req.method === "POST") return upsertProduct(req, env);
   if (path === "/admin/api/signups" && req.method === "GET") return listSignups(url, env);
-  if (path === "/admin/api/export" && req.method === "GET") return exportCsv(url, env, ctx);
+  if (path === "/admin/api/export" && req.method === "GET") return await exportCsv(url, env, ctx);
   if (path === "/admin/api/email-defaults" && req.method === "GET") return json(EMAIL_DEFAULTS);
   if (path === "/admin/api/preview" && req.method === "POST") return previewEmail(req, url);
   if (path === "/admin/api/test-email" && req.method === "POST") return sendTestEmails(req, url, env);

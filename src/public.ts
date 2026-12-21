@@ -1,4 +1,5 @@
 import { confirmEmail, sendEmail, welcomeEmail } from "./email";
+import { getForm, notifyWaitlistSignup, parseFieldRules, validateData, WAITLIST_SLUG } from "./forms";
 import { baseUrl, corsHeaders, readBody, verifyTurnstile, wantsHtml as wantsHtmlReply } from "./guard";
 import {
   clip, escapeHtml, hashIp, json, log, normalizeEmail, parseOrigins, randomCode,
@@ -7,6 +8,11 @@ import {
 
 const MAX_SIGNUPS_PER_IP_PER_10_MIN = 5;
 const RESEND_AFTER_MINUTES = 10;
+
+/** Fields of a plain HTML signup post that are not extra fields. */
+const JOIN_RESERVED = new Set([
+  "product", "form", "email", "ref", "website", "cf-turnstile-response", "turnstile", "source", "utm_source", "utm_medium", "utm_campaign",
+]);
 
 function shareUrl(p: Product, code: string): string | null {
   if (!p.site_url) return null;
@@ -56,9 +62,11 @@ async function markConfirmed(env: Env, id: number): Promise<boolean> {
   return true;
 }
 
-export async function handleJoin(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+/** `preread`: the body when /submit already read it (form: "waitlist"). */
+export async function handleJoin(req: Request, env: Env, ctx: ExecutionContext, preread?: Record<string, unknown>): Promise<Response> {
   const url = new URL(req.url);
-  const body = await readBody(req);
+  const body = preread ?? (await readBody(req));
+  const isJson = (req.headers.get("content-type") || "").includes("application/json");
   const origin = req.headers.get("origin");
   const wantsHtml = wantsHtmlReply(req);
 
@@ -72,9 +80,13 @@ export async function handleJoin(req: Request, env: Env, ctx: ExecutionContext):
   }
   const cors = corsHeaders(origin);
 
+  // The waitlist's form row: on/off switch, extra field rules and team alerts. Missing = defaults.
+  const waitlist = await getForm(env, product.id, WAITLIST_SLUG);
+  if (waitlist && !waitlist.active) return json({ ok: false, error: "form_inactive" }, 410, cors);
+
   const respond = (data: Record<string, unknown>, status = 200): Response => {
     if (wantsHtml && status === 200) {
-      const target = product.site_url || origin;
+      const target = waitlist?.success_redirect_url || product.site_url || origin;
       const sep = target.includes("?") ? "&" : "?";
       return Response.redirect(`${target}${sep}waitlist=${data.status ?? "pending"}`, 303);
     }
@@ -100,8 +112,23 @@ export async function handleJoin(req: Request, env: Env, ctx: ExecutionContext):
     if ((recent?.n ?? 0) >= MAX_SIGNUPS_PER_IP_PER_10_MIN) return json({ ok: false, error: "rate_limited" }, 429, cors);
   }
 
+  // Extra fields: a `data` object in JSON, or any non-reserved field of a plain form post.
+  const rawExtra = isJson
+    ? (body.data && typeof body.data === "object" && !Array.isArray(body.data) ? body.data : {})
+    : Object.fromEntries(Object.entries(body).filter(([k]) => !JOIN_RESERVED.has(k)));
+  const rules = parseFieldRules(waitlist?.fields ?? "{}");
+  delete rules.email; // the address is the signup itself
+  const cleaned = validateData({ ...(rawExtra as Record<string, unknown>), email: undefined }, rules, false);
+  if (!cleaned.ok) return json({ ok: false, error: "invalid_data", fields: cleaned.fields, reason: cleaned.reason }, 400, cors);
+  const extra = Object.keys(cleaned.data).length ? JSON.stringify(cleaned.data) : null;
+
   const existing = await env.DB.prepare("SELECT * FROM signups WHERE product_id = ? AND email = ?")
     .bind(product.id, email).first<Signup>();
+
+  if (existing && extra) {
+    // Joining again with new answers updates them; fields not sent this time are kept.
+    await env.DB.prepare("UPDATE signups SET extra = json_patch(COALESCE(extra, '{}'), ?) WHERE id = ?").bind(extra, existing.id).run();
+  }
 
   if (existing) {
     if (existing.status === "confirmed") return respond({ ok: true, status: "confirmed" });
@@ -126,13 +153,13 @@ export async function handleJoin(req: Request, env: Env, ctx: ExecutionContext):
 
   const refCode = randomCode();
   const inserted = await env.DB.prepare(
-    `INSERT INTO signups (product_id, email, ref_code, referred_by, source, utm_source, utm_medium, utm_campaign, ip_hash)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO signups (product_id, email, ref_code, referred_by, source, utm_source, utm_medium, utm_campaign, ip_hash, extra)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (product_id, email) DO NOTHING
      RETURNING id`,
   ).bind(
     product.id, email, refCode, referredBy, clip(body.source),
-    clip(body.utm_source), clip(body.utm_medium), clip(body.utm_campaign), ipHash,
+    clip(body.utm_source), clip(body.utm_medium), clip(body.utm_campaign), ipHash, extra,
   ).first<{ id: number }>();
 
   if (!inserted) return respond({ ok: true, status: "pending" }); // lost a race with a duplicate submit
@@ -145,6 +172,7 @@ export async function handleJoin(req: Request, env: Env, ctx: ExecutionContext):
     await markConfirmed(env, signup.id);
     status = "confirmed";
     ctx.waitUntil(sendWelcome(env, req, product, signup));
+    ctx.waitUntil(notifyWaitlistSignup(env, req, product, signup.id).catch((e) => log("error", "join.notify_failed", { error: String(e) })));
   }
 
   log("info", "join.created", { product: product.slug, status, referred: !!referredBy });
@@ -169,7 +197,10 @@ export async function handleConfirm(req: Request, env: Env, ctx: ExecutionContex
     return simplePage("You unsubscribed", `<p>This address was removed from the ${escapeHtml(p.name)} waitlist. Join again from the website if you change your mind.</p>`);
   }
 
-  if (await markConfirmed(env, s.id)) ctx.waitUntil(sendWelcome(env, req, p, s));
+  if (await markConfirmed(env, s.id)) {
+    ctx.waitUntil(sendWelcome(env, req, p, s));
+    ctx.waitUntil(notifyWaitlistSignup(env, req, p, s.id).catch((e) => log("error", "join.notify_failed", { error: String(e) })));
+  }
 
   const pos = await position(env, p, s.id);
   if (p.confirm_redirect_url) {

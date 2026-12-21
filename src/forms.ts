@@ -155,12 +155,19 @@ async function notify(
     log("warn", "form.receipt_skipped_no_turnstile", { product: p.slug, form: f.slug });
     return;
   }
-  const recent = await env.DB.prepare(
-    `SELECT COUNT(*) AS n FROM form_submissions
-     WHERE form_id = ? AND email = ? AND id != ? AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ','now', ?)`,
-  ).bind(f.id, s.email, s.id, `-${RECEIPT_WINDOW_MINUTES} minutes`).first<{ n: number }>();
-  if ((recent?.n ?? 0) > 0) return; // at most one confirmation per address per form per hour
-  await sendEmail(env, p, receiptEmail(p, f, s.email, s.name));
+  // Claim the hourly slot in one statement, so overlapping submissions can't both send or both skip.
+  const claimed = await env.DB.prepare(
+    `UPDATE form_submissions SET receipt_sent_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+     WHERE id = ?1 AND NOT EXISTS (
+       SELECT 1 FROM form_submissions
+       WHERE form_id = ?2 AND email = ?3 AND receipt_sent_at > strftime('%Y-%m-%dT%H:%M:%fZ','now', ?4)
+     ) RETURNING id`,
+  ).bind(s.id, f.id, s.email, `-${RECEIPT_WINDOW_MINUTES} minutes`).first<{ id: number }>();
+  if (!claimed) return; // at most one confirmation per address per form per hour
+  if (!(await sendEmail(env, p, receiptEmail(p, f, s.email, s.name)))) {
+    // Free the slot so the next submission can try again.
+    await env.DB.prepare("UPDATE form_submissions SET receipt_sent_at = NULL WHERE id = ?").bind(s.id).run();
+  }
 }
 
 export async function handleSubmit(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -196,7 +203,7 @@ export async function handleSubmit(req: Request, env: Env, ctx: ExecutionContext
   };
 
   // Honeypot: bots fill hidden fields. Pretend success, store nothing.
-  if (clip(body.website)) return respond(null);
+  if (clip(body.website) || Array.isArray(body.website)) return respond(null);
 
   const ip = req.headers.get("cf-connecting-ip");
   if (!(await verifyTurnstile(env, body["cf-turnstile-response"] ?? body.turnstile, ip))) {

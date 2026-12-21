@@ -82,7 +82,7 @@ export async function handleJoin(req: Request, env: Env, ctx: ExecutionContext):
   };
 
   // Honeypot: bots fill hidden fields. Pretend success.
-  if (clip(body.website)) return respond({ ok: true, status: "pending" });
+  if (clip(body.website) || Array.isArray(body.website)) return respond({ ok: true, status: "pending" });
 
   const email = normalizeEmail(body.email);
   if (!email) return json({ ok: false, error: "invalid_email" }, 400, cors);

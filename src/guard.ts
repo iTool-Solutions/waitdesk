@@ -32,7 +32,12 @@ export async function readBody(req: Request): Promise<Record<string, unknown>> {
   if (ct.includes("form")) {
     const fd = await req.formData();
     const out: Record<string, unknown> = {};
-    fd.forEach((v, k) => { if (typeof v === "string") out[k] = v; });
+    fd.forEach((v, k) => {
+      if (typeof v !== "string") return;
+      // Checkbox groups and multi-selects repeat a name: keep every value.
+      const prev = out[k];
+      out[k] = prev === undefined ? v : Array.isArray(prev) ? [...prev, v] : [prev, v];
+    });
     return out;
   }
   return {};

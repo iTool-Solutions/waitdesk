@@ -27,10 +27,11 @@ CREATE TABLE form_submissions (
   meta       TEXT    CHECK (meta IS NULL OR json_valid(meta)),    -- what the page added: page URL, source, UTM
   status     TEXT    NOT NULL DEFAULT 'new' CHECK (status IN ('new','read','archived','spam')),
   ip_hash    TEXT,
+  receipt_sent_at TEXT,                                           -- when the submitter was sent a confirmation
   created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
 CREATE INDEX idx_fs_form_created ON form_submissions(form_id, created_at);
 CREATE INDEX idx_fs_form_status  ON form_submissions(form_id, status);
-CREATE INDEX idx_fs_form_email   ON form_submissions(form_id, email, created_at);
+CREATE INDEX idx_fs_form_email   ON form_submissions(form_id, email, receipt_sent_at);
 CREATE INDEX idx_fs_ip_created   ON form_submissions(ip_hash, created_at);

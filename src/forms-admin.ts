@@ -1,7 +1,7 @@
 // Admin API for generic forms and their submissions. Auth and the CSRF guard run in admin.ts first.
-import { RECEIPT_DEFAULTS } from "./email";
+import { alertEmail, RECEIPT_DEFAULTS, receiptEmail, sendEmail } from "./email";
 import { STANDARD_FIELDS, type FieldRule, type StandardField } from "./forms";
-import { clip, json, log, normalizeEmail, type Form } from "./util";
+import { clip, json, log, normalizeEmail, type Form, type Product } from "./util";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
 const STATUSES = ["new", "read", "archived", "spam"] as const;
@@ -199,4 +199,40 @@ export async function exportSubmissions(url: URL, env: Env, ctx: ExecutionContex
   return new Response(readable, {
     headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${name}"` },
   });
+}
+
+/** POST /admin/api/forms/preview: renders the confirmation email from unsaved form settings. */
+export async function previewReceipt(req: Request, env: Env): Promise<Response> {
+  const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!b) return json({ error: "invalid_json" }, 400);
+  const p = await env.DB.prepare("SELECT * FROM products WHERE slug = ?").bind(clip(b.product, 40)).first<Product>();
+  if (!p) return json({ error: "unknown product" }, 404);
+  const f = {
+    id: 0, product_id: p.id, slug: clip(b.slug, 40) ?? "form", name: clip(b.name, 80) ?? "Contact", active: 1,
+    fields: "{}", notify_to: "[]", send_receipt: 1, success_redirect_url: null, created_at: "",
+    receipt_subject: clip(b.receipt_subject, 150), receipt_body: typeof b.receipt_body === "string" ? b.receipt_body.slice(0, 2000) : null,
+  } satisfies Form;
+  const msg = receiptEmail(p, f, "you@example.com", "Jane");
+  return json({ subject: msg.subject, html: msg.html, text: msg.text });
+}
+
+/** POST /admin/api/forms/test-email: sends the saved confirmation email and a sample team alert to one address. */
+export async function sendFormTest(req: Request, url: URL, env: Env): Promise<Response> {
+  const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const to = normalizeEmail(b?.to);
+  if (!to) return json({ error: "Enter a valid recipient email" }, 400);
+  const p = await env.DB.prepare("SELECT * FROM products WHERE slug = ?").bind(clip(b?.product, 40)).first<Product>();
+  if (!p) return json({ error: "unknown product" }, 404);
+  const f = await env.DB.prepare("SELECT * FROM forms WHERE product_id = ? AND slug = ?").bind(p.id, clip(b?.form, 40)).first<Form>();
+  if (!f) return json({ error: "Save the form first" }, 404);
+  const sample = { id: 0, email: "jane@example.com", name: "Jane Doe", data: { name: "Jane Doe", email: "jane@example.com", description: "This is a sample submission." }, meta: { page: p.site_url ?? "https://example.com" } };
+  const messages = [alertEmail(p, f, to, sample, `${url.origin}/admin`), receiptEmail(p, f, to, "Jane")];
+  const results = [];
+  for (const m of messages) {
+    m.subject = `[Test] ${m.subject}`;
+    results.push(await sendEmail(env, p, m));
+  }
+  const dryRun = env.SES_DRY_RUN === "true" || !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY;
+  if (results.every(Boolean)) return json({ ok: true, dry_run: dryRun });
+  return json({ error: "SES rejected the email. Check the Worker logs (email.ses_failed) for the reason." }, 502);
 }

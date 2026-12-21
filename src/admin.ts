@@ -1,8 +1,10 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { clip, json, log, normalizeEmail, safeEqual, type Product } from "./util";
-import { ADMIN_HTML } from "./admin-page";
+import ADMIN_HTML from "./admin-page.html";
 import { confirmEmail, EMAIL_DEFAULTS, EMAIL_FIELDS, sendEmail, welcomeEmail } from "./email";
-import { deleteSubmissions, exportSubmissions, listForms, listSubmissions, setSubmissionStatus, upsertForm } from "./forms-admin";
+import {
+  deleteSubmissions, exportSubmissions, listForms, listSubmissions, previewReceipt, sendFormTest, setSubmissionStatus, upsertForm,
+} from "./forms-admin";
 
 let jwks: ReturnType<typeof createRemoteJWKSet> | null = null; // caches public keys only, no request state
 
@@ -286,6 +288,8 @@ export async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext)
   if (path === "/admin/api/test-email" && req.method === "POST") return sendTestEmails(req, url, env);
   if (path === "/admin/api/forms" && req.method === "GET") return listForms(url, env);
   if (path === "/admin/api/forms" && req.method === "POST") return upsertForm(req, env);
+  if (path === "/admin/api/forms/preview" && req.method === "POST") return previewReceipt(req, env);
+  if (path === "/admin/api/forms/test-email" && req.method === "POST") return sendFormTest(req, url, env);
   if (path === "/admin/api/submissions" && req.method === "GET") return listSubmissions(url, env);
   if (path === "/admin/api/submissions/status" && req.method === "POST") return setSubmissionStatus(req, env);
   if (path === "/admin/api/submissions/delete" && req.method === "POST") return deleteSubmissions(req, env);

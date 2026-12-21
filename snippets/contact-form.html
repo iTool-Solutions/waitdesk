@@ -1,0 +1,100 @@
+<!--
+  Drop-in contact form. Paste into any page, and change the fields to whatever your form needs:
+  every named input except "website" (the honeypot) is sent to waitdesk as part of `data`.
+  1. Set WAITDESK_API to your Worker URL, PRODUCT to the product slug and FORM to the form slug (see /admin).
+  2. Set TURNSTILE_SITE_KEY if the form sends confirmation emails (they require Turnstile).
+  3. Add this page's origin to the product's "allowed origins" in /admin.
+  Standard fields with built-in checks: name, email, phone, subject, company, description (or message).
+-->
+<form id="wd-form" class="wd" novalidate>
+  <input name="name" placeholder="Your name" autocomplete="name" aria-label="Name">
+  <input name="email" type="email" placeholder="you@example.com" required autocomplete="email" aria-label="Email address">
+  <textarea name="description" rows="5" placeholder="How can we help?" required aria-label="Message"></textarea>
+  <!-- Honeypot: hidden from people, bots fill it in -->
+  <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+  <div id="wd-turnstile"></div>
+  <button type="submit">Send</button>
+  <p class="wd-msg" role="status" aria-live="polite"></p>
+</form>
+
+<style>
+  .wd{display:flex;flex-direction:column;gap:8px;max-width:480px}
+  .wd input,.wd textarea{padding:12px 14px;border:1px solid #d6d3d1;border-radius:10px;font:inherit}
+  .wd button{align-self:flex-start;padding:12px 18px;border:0;border-radius:10px;background:#1c1917;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+  .wd button[disabled]{opacity:.6;cursor:wait}
+  .wd-msg{margin:4px 0 0;font-size:14px;line-height:1.5}
+</style>
+
+<script>
+(() => {
+  const WAITDESK_API = "https://waitdesk.example.com"; // your Worker URL
+  const PRODUCT = "acme";                                 // product slug from /admin
+  const FORM = "contact";                                 // form slug from /admin
+  const TURNSTILE_SITE_KEY = "";                          // needed when the form sends confirmation emails
+
+  const form = document.getElementById("wd-form");
+  const msg = form.querySelector(".wd-msg");
+  const btn = form.querySelector("button[type=submit]");
+  const params = new URLSearchParams(location.search);
+  let turnstileToken = "";
+
+  if (TURNSTILE_SITE_KEY) {
+    window.wdTurnstileReady = () => turnstile.render("#wd-turnstile", {
+      sitekey: TURNSTILE_SITE_KEY, size: "flexible",
+      callback: (t) => { turnstileToken = t; }, "expired-callback": () => { turnstileToken = ""; },
+    });
+    const s = document.createElement("script");
+    s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?onload=wdTurnstileReady&render=explicit";
+    s.async = true; document.head.appendChild(s);
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!form.checkValidity()) { msg.textContent = "Please fill in the required fields."; form.reportValidity(); return; }
+
+    const data = {};
+    for (const el of form.elements) {
+      if (!el.name || el.name === "website") continue;
+      if ((el.type === "checkbox" || el.type === "radio") && !el.checked) continue;
+      if (el.type === "checkbox") (data[el.name] ||= []).push(el.value);
+      else if (el.value.trim()) data[el.name] = el.value;
+    }
+
+    btn.disabled = true; msg.textContent = "Sending…";
+    try {
+      const res = await fetch(`${WAITDESK_API}/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          product: PRODUCT, form: FORM, data, website: form.website.value,
+          meta: {
+            page: location.href,
+            utm_source: params.get("utm_source") || undefined,
+            utm_medium: params.get("utm_medium") || undefined,
+            utm_campaign: params.get("utm_campaign") || undefined,
+          },
+          "cf-turnstile-response": turnstileToken || undefined,
+        }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.ok) {
+        const errors = {
+          invalid_data: `Please check: ${(out.fields || []).join(", ") || "your answers"}.`,
+          rate_limited: "Too many attempts. Please try again in a few minutes.",
+          verification_failed: "Verification failed. Please try again.",
+          form_inactive: "This form isn't accepting messages right now.",
+        };
+        msg.textContent = errors[out.error] || "Something went wrong. Please try again.";
+        if (window.turnstile && TURNSTILE_SITE_KEY) turnstile.reset("#wd-turnstile");
+        return;
+      }
+      form.reset();
+      msg.textContent = "Thanks! We got your message.";
+    } catch {
+      msg.textContent = "Couldn't reach the server. Please try again.";
+    } finally {
+      btn.disabled = false;
+    }
+  });
+})();
+</script>

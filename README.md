@@ -26,6 +26,7 @@ When you build several products, every one needs a waitlist, often before it has
 - Per-product allowed origins (CORS)
 - UTM and source tracking
 - Admin dashboard: per-product counts, signup list, CSV export, product settings
+- Generic forms (contact, feature requests, anything): fields posted as JSON, team alerts and confirmation emails
 - Admin protected by Cloudflare Access, or by a password
 - Works with `fetch()` and with plain HTML form posts (no JavaScript needed)
 
@@ -106,6 +107,53 @@ In `/admin`, open a product's settings and scroll to **Emails**:
 
 The preview updates as you type. **Send test** emails both messages to any address, using the *saved* settings. With SES in sandbox mode, that address must be verified in SES.
 
+## Forms (contact, feature requests, ...)
+
+Besides waitlists, each product can have any number of forms. The page decides what fields a form has and posts them as one JSON object, so a new form needs no database changes.
+
+1. **Create the form** with `POST /admin/api/forms` (a screen in `/admin` is coming next):
+
+```json
+{
+  "product": "acme",
+  "slug": "contact",
+  "name": "Contact",
+  "fields": { "name": "required", "phone": "optional", "description": "required" },
+  "notify_to": ["team@acme.com"],
+  "send_receipt": true
+}
+```
+
+2. **Post submissions** from any page on the product's allowed origins:
+
+```js
+await fetch("https://waitdesk.example.com/submit", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    product: "acme",
+    form: "contact",
+    data: { name: "Jane", email: "jane@example.com", description: "Hi!", plan: ["pro"] },
+    meta: { page: location.href },
+    "cf-turnstile-response": turnstileToken,
+  }),
+});
+// → { "ok": true, "id": 123 }
+```
+
+Plain HTML form posts work too: every field except `product`, `form`, `website` (the honeypot), `cf-turnstile-response`, `source` and `utm_*` goes into `data`, and the browser is redirected to the form's `success_redirect_url` (or the product's landing page) with `?form=contact&submitted=1`.
+
+**Standard fields** get their own checks: `name` (up to 120 chars), `email` (valid address), `phone` (6 to 20 chars with at least 6 digits), `subject` (200), `company` (120) and `description` (5,000; `message` also counts). A form's `fields` setting marks which of them are `required` or `optional`. Any other key is a custom field: a string up to 5,000 chars, a number, a boolean or a list of up to 20 short strings. Nested objects are rejected. A submission can have at most 50 fields and 32 KB.
+
+**Emails:**
+
+- **Team alert** to each address in `notify_to`, listing every field, with Reply-To set to the submitter so you can answer from your inbox.
+- **Confirmation to the submitter** (`send_receipt`, on by default). It needs Turnstile (`TURNSTILE_SECRET`), requires the `email` field, goes out at most once per address per form per hour, and never repeats what was typed, so the form can't be used to send spam. Set `receipt_subject` and `receipt_body` to change the text; placeholders: `{{product}}`, `{{form}}`, `{{name}}`.
+
+Spam protection is the same as for signups: allowed origins, the `website` honeypot, Turnstile, and 5 submissions per IP per 10 minutes. The same content posted twice within 10 minutes is stored once.
+
+Submissions are kept until you delete them.
+
 ## Protect /admin with Cloudflare Access (recommended)
 
 1. In Zero Trust → Access → Applications, add a **Self-hosted** application for your waitdesk domain with the path `admin`. Allow only your own email.
@@ -118,6 +166,7 @@ When both are set, waitdesk checks the Access JWT on every admin request and ign
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/join` | Sign up. JSON or form fields: `product`, `email`; optional `ref`, `source`, `utm_source`, `utm_medium`, `utm_campaign`, `cf-turnstile-response` |
+| `POST` | `/submit` | Submit a form. JSON `{ product, form, data, meta? }` or plain form fields |
 | `GET` | `/confirm?t=…` | Confirmation link from the email |
 | `GET` / `POST` | `/unsubscribe?t=…` | GET shows a confirm button; POST unsubscribes (also the one-click target) |
 | `GET` | `/admin` | Dashboard |
@@ -127,6 +176,12 @@ When both are set, waitdesk checks the Access JWT on every admin request and ign
 | `GET` | `/admin/api/export?product=…&status=…` | CSV export |
 | `POST` | `/admin/api/preview` | Render an email from unsaved product settings (`type`: `confirm` or `welcome`) |
 | `POST` | `/admin/api/test-email` | Send both emails to `to` using the saved settings for `slug` |
+| `GET` | `/admin/api/forms?product=…` | Forms for a product, with new and total counts |
+| `POST` | `/admin/api/forms` | Create or update a form (JSON) |
+| `GET` | `/admin/api/submissions?product=…&form=…&status=…` | List submissions (`new`, `read`, `archived`, `spam`) |
+| `POST` | `/admin/api/submissions/status` | Set `status` for `ids` |
+| `POST` | `/admin/api/submissions/delete` | Permanently delete `ids` |
+| `GET` | `/admin/api/submissions/export?product=…&form=…` | CSV export, one column per field |
 | `GET` | `/health` | Health check |
 
 Example `POST /join` response:
@@ -136,6 +191,8 @@ Example `POST /join` response:
 ```
 
 Errors: `unknown_product` (404), `origin_not_allowed` (403), `invalid_email`, `verification_failed` (400), `rate_limited` (429).
+
+`POST /submit` adds `unknown_form` (404), `form_inactive` (410), `payload_too_large` (413) and `invalid_data` (400, with a `fields` list of the keys that failed).
 
 ## How positions work
 

@@ -1,12 +1,15 @@
 import { AwsClient } from "aws4fetch";
-import { escapeHtml, log, type Product } from "./util";
+import { escapeHtml, log, type Form, type Product } from "./util";
 
 export interface OutgoingEmail {
   to: string;
   subject: string;
   html: string;
   text: string;
-  unsubscribeUrl: string;
+  /** Adds List-Unsubscribe headers. Left out for transactional mail (form alerts and confirmations). */
+  unsubscribeUrl?: string;
+  /** Overrides the product's Reply-To, e.g. the submitter's address on a team alert. */
+  replyTo?: string;
 }
 
 /** Send through the Amazon SES v2 API. Returns true on success. */
@@ -34,14 +37,19 @@ export async function sendEmail(env: Env, product: Product, msg: OutgoingEmail):
           Html: { Data: msg.html, Charset: "UTF-8" },
           Text: { Data: msg.text, Charset: "UTF-8" },
         },
-        Headers: [
-          { Name: "List-Unsubscribe", Value: `<${msg.unsubscribeUrl}>` },
-          { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" },
-        ],
+        ...(msg.unsubscribeUrl
+          ? {
+            Headers: [
+              { Name: "List-Unsubscribe", Value: `<${msg.unsubscribeUrl}>` },
+              { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" },
+            ],
+          }
+          : {}),
       },
     },
   };
-  if (product.reply_to) body.ReplyToAddresses = [product.reply_to];
+  const replyTo = msg.replyTo ?? product.reply_to;
+  if (replyTo) body.ReplyToAddresses = [replyTo];
   if (product.ses_config_set) body.ConfigurationSetName = product.ses_config_set;
 
   const res = await aws.fetch(`https://email.${region}.amazonaws.com/v2/email/outbound-emails`, {
@@ -78,7 +86,7 @@ export const EMAIL_FIELDS = [
 ] as const;
 type TextField = (typeof EMAIL_FIELDS)[number];
 
-type Vars = { product: string; position: string; share_url: string; referral_boost: string };
+type Vars = Record<string, string>;
 
 function vars(p: Product, position: number | null, shareUrl: string | null): Vars {
   return {
@@ -91,7 +99,7 @@ function vars(p: Product, position: number | null, shareUrl: string | null): Var
 
 /** Fill {{placeholders}} in plain text. Unknown placeholders become empty. */
 export function fill(template: string, v: Vars): string {
-  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => (k in v ? v[k as keyof Vars] : ""));
+  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => (Object.hasOwn(v, k) ? v[k] : ""));
 }
 
 function field(p: Product, f: TextField): string {
@@ -129,20 +137,20 @@ function brand(p: Product): string {
   return p.brand_color && /^#[0-9a-f]{6}$/i.test(p.brand_color) ? p.brand_color : EMAIL_DEFAULTS.brand_color;
 }
 
-function layout(p: Product, v: Vars, inner: string, unsubscribeUrl: string): string {
+function layout(p: Product, v: Vars, inner: string, unsubscribeUrl?: string, footerText?: string): string {
   const color = brand(p);
   const header = p.logo_url
     ? `<img src="${escapeHtml(p.logo_url)}" alt="${escapeHtml(p.name)}" style="max-height:40px;max-width:200px;display:block;margin:0 0 24px;border:0">`
     : `<p style="font-size:14px;font-weight:600;margin:0 0 24px">${escapeHtml(p.name)}</p>`;
-  const footer = escapeHtml(fill(field(p, "footer_text"), v)).replace(/\n/g, "<br>");
+  const footer = escapeHtml(footerText ?? fill(field(p, "footer_text"), v)).replace(/\n/g, "<br>");
+  const unsub = unsubscribeUrl ? `<br>\n<a href="${unsubscribeUrl}" style="color:#78716c">Unsubscribe</a>` : "";
   return `<!doctype html><html><head><meta name="color-scheme" content="light"></head>
 <body style="margin:0;background:#f5f5f4;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c1917">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
 <table role="presentation" width="100%" style="max-width:520px;background:#fff;border-radius:12px;border-top:4px solid ${color}" cellpadding="0" cellspacing="0"><tr><td style="padding:32px">
 ${header}${inner}
 </td></tr></table>
-<p style="font-size:12px;line-height:1.5;color:#78716c;margin:16px 0 0;max-width:520px">${footer}<br>
-<a href="${unsubscribeUrl}" style="color:#78716c">Unsubscribe</a></p>
+<p style="font-size:12px;line-height:1.5;color:#78716c;margin:16px 0 0;max-width:520px">${footer}${unsub}</p>
 </td></tr></table></body></html>`;
 }
 
@@ -183,5 +191,63 @@ export function welcomeEmail(p: Product, to: string, position: number, shareUrl:
     subject,
     html: layout(p, v, inner, unsubscribeUrl),
     text: `${fill(field(p, "welcome_heading"), v)}\n\n${body.trim()}\n${shareUrl ? `\n${shareText.trim()}\n${shareUrl}\n` : ""}\n${fill(field(p, "footer_text"), v)}\nUnsubscribe: ${unsubscribeUrl}`,
+  };
+}
+
+// ---- Generic forms ----
+
+export const RECEIPT_DEFAULTS = {
+  receipt_subject: "We got your message",
+  receipt_body: "Thanks for getting in touch with {{product}}. We received your {{form}} submission and will reply to this address if we need anything else.",
+  receipt_footer: "You're getting this because this address was entered in the {{form}} form for {{product}}. If that wasn't you, you can ignore this email.",
+} as const;
+
+function formVars(p: Product, f: Form, name: string | null): Vars {
+  return { product: p.name, form: f.name, name: name ?? "" };
+}
+
+/** Confirmation to the person who submitted. Never repeats what they typed, so it can't be used to relay spam. */
+export function receiptEmail(p: Product, f: Form, to: string, name: string | null): OutgoingEmail {
+  const v = formVars(p, f, name);
+  const color = brand(p);
+  const subject = fill(f.receipt_subject?.trim() || RECEIPT_DEFAULTS.receipt_subject, v).replace(/\s+/g, " ").trim();
+  const body = fill(f.receipt_body?.trim() || RECEIPT_DEFAULTS.receipt_body, v);
+  const footer = fill(RECEIPT_DEFAULTS.receipt_footer, v);
+  return {
+    to,
+    subject,
+    html: layout(p, v, `${heading(subject)}${richText(body, linkColor(color))}`, undefined, footer),
+    text: `${body.trim()}\n\n${footer}`,
+  };
+}
+
+function display(v: unknown): string {
+  if (Array.isArray(v)) return v.map(String).join(", ");
+  return String(v);
+}
+
+/** Team alert: every field of the submission, with Reply-To set to the submitter. */
+export function alertEmail(
+  p: Product, f: Form, to: string, s: { id: number; email: string | null; name: string | null; data: Record<string, unknown>; meta: Record<string, string> | null },
+  adminUrl: string,
+): OutgoingEmail {
+  const who = s.name || s.email || `#${s.id}`;
+  const subject = `[${p.name}] New ${f.name}: ${who}`.replace(/\s+/g, " ").trim().slice(0, 200);
+  const row = (k: string, v: string) =>
+    `<tr><td style="padding:6px 12px 6px 0;color:#78716c;vertical-align:top;white-space:nowrap">${escapeHtml(k)}</td><td style="padding:6px 0;white-space:pre-wrap;word-break:break-word">${escapeHtml(v)}</td></tr>`;
+  const fields = Object.entries(s.data).map(([k, v]) => row(k, display(v))).join("");
+  const meta = s.meta ? Object.entries(s.meta).map(([k, v]) => row(k, v)).join("") : "";
+  const inner = `${heading(`New ${f.name}`)}
+<table role="presentation" cellpadding="0" cellspacing="0" style="font-size:14px;line-height:1.5;width:100%">${fields}</table>
+${meta ? `<p style="font-size:12px;color:#78716c;margin:20px 0 4px">Page details</p><table role="presentation" cellpadding="0" cellspacing="0" style="font-size:12px;color:#78716c;width:100%">${meta}</table>` : ""}
+<p style="font-size:13px;margin:20px 0 0">${s.email ? "Reply to this email to answer them directly. " : ""}<a href="${escapeHtml(adminUrl)}" style="color:#1c1917">Open in admin</a></p>`;
+  const lines = Object.entries(s.data).map(([k, v]) => `${k}: ${display(v)}`).join("\n");
+  const metaLines = s.meta ? Object.entries(s.meta).map(([k, v]) => `${k}: ${v}`).join("\n") : "";
+  return {
+    to,
+    subject,
+    replyTo: s.email ?? undefined,
+    html: layout(p, formVars(p, f, s.name), inner, undefined, `Submission #${s.id} to the ${f.name} form (${f.slug}).`),
+    text: `New ${f.name}\n\n${lines}\n${metaLines ? `\nPage details\n${metaLines}\n` : ""}\nAdmin: ${adminUrl}`,
   };
 }

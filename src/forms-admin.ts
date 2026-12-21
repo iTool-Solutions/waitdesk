@@ -1,6 +1,6 @@
 // Admin API for generic forms and their submissions. Auth and the CSRF guard run in admin.ts first.
 import { alertEmail, RECEIPT_DEFAULTS, receiptEmail, sendEmail } from "./email";
-import { STANDARD_FIELDS, type FieldRule, type StandardField } from "./forms";
+import { STANDARD_FIELDS, WAITLIST_SLUG, type FieldRule, type StandardField } from "./forms";
 import { clip, json, log, normalizeEmail, type Form, type Product } from "./util";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -36,8 +36,14 @@ export async function listForms(url: URL, env: Env): Promise<Response> {
        COALESCE(SUM(s.status = 'new'), 0) AS new_count,
        COUNT(s.id)                        AS total_count
      FROM forms f LEFT JOIN form_submissions s ON s.form_id = f.id
-     WHERE f.product_id = ? GROUP BY f.id ORDER BY f.created_at`,
-  ).bind(pid).all();
+     WHERE f.product_id = ? GROUP BY f.id ORDER BY f.kind = 'waitlist' DESC, f.created_at`,
+  ).bind(pid).all<Record<string, unknown>>();
+  // The waitlist's numbers come from signups.
+  const counts = await env.DB.prepare(
+    `SELECT COALESCE(SUM(status = 'confirmed'), 0) AS confirmed, COALESCE(SUM(status = 'pending'), 0) AS pending
+     FROM signups WHERE product_id = ?`,
+  ).bind(pid).first<{ confirmed: number; pending: number }>();
+  for (const f of results) if (f.kind === "waitlist") Object.assign(f, counts);
   return json({ forms: results, receipt_defaults: RECEIPT_DEFAULTS, standard_fields: STANDARD_FIELDS });
 }
 
@@ -65,7 +71,13 @@ export async function upsertForm(req: Request, env: Env): Promise<Response> {
   const notify = notifyRaw.map((x) => normalizeEmail(x));
   if (notify.length > 10 || notify.some((x) => !x)) return json({ error: "notify_to must be a list of up to 10 email addresses" }, 400);
 
-  const sendReceipt = b.send_receipt !== false;
+  // The waitlist row holds settings only: it has its own emails and the address is the signup itself.
+  const isWaitlist = slug === WAITLIST_SLUG;
+  if (isWaitlist !== (b.kind === "waitlist")) {
+    return json({ error: isWaitlist ? 'The slug "waitlist" is reserved for the product\'s waitlist. Pick another slug.' : "Only the waitlist can have kind waitlist" }, 400);
+  }
+  if (isWaitlist) delete fields.email;
+  const sendReceipt = !isWaitlist && b.send_receipt !== false;
   if (sendReceipt) {
     if (!env.TURNSTILE_SECRET) {
       return json({ error: "Confirmation emails need Turnstile. Set TURNSTILE_SECRET, or send send_receipt: false." }, 400);
@@ -77,15 +89,16 @@ export async function upsertForm(req: Request, env: Env): Promise<Response> {
   const receiptBody = typeof b.receipt_body === "string" ? b.receipt_body.replace(/\r\n/g, "\n").trim().slice(0, 2000) || null : null;
 
   const row = await env.DB.prepare(
-    `INSERT INTO forms (product_id, slug, name, active, fields, notify_to, send_receipt, receipt_subject, receipt_body, success_redirect_url)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+    `INSERT INTO forms (product_id, slug, name, active, fields, notify_to, send_receipt, receipt_subject, receipt_body, success_redirect_url, kind, alerts_enabled)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
      ON CONFLICT (product_id, slug) DO UPDATE SET
        name = ?3, active = ?4, fields = ?5, notify_to = ?6, send_receipt = ?7,
-       receipt_subject = ?8, receipt_body = ?9, success_redirect_url = ?10
+       receipt_subject = ?8, receipt_body = ?9, success_redirect_url = ?10, alerts_enabled = ?12
      RETURNING *`,
   ).bind(
     pid, slug, name, b.active === false ? 0 : 1, JSON.stringify(fields), JSON.stringify(notify),
     sendReceipt ? 1 : 0, receiptSubject, receiptBody, validUrl(b.success_redirect_url),
+    isWaitlist ? "waitlist" : "form", b.alerts_enabled === false ? 0 : 1,
   ).first<Form>();
 
   log("info", "admin.form_saved", { form: slug });
@@ -209,7 +222,7 @@ export async function previewReceipt(req: Request, env: Env): Promise<Response> 
   if (!p) return json({ error: "unknown product" }, 404);
   const f = {
     id: 0, product_id: p.id, slug: clip(b.slug, 40) ?? "form", name: clip(b.name, 80) ?? "Contact", active: 1,
-    fields: "{}", notify_to: "[]", send_receipt: 1, success_redirect_url: null, created_at: "",
+    fields: "{}", notify_to: "[]", send_receipt: 1, success_redirect_url: null, created_at: "", kind: "form", alerts_enabled: 1,
     receipt_subject: clip(b.receipt_subject, 150), receipt_body: typeof b.receipt_body === "string" ? b.receipt_body.slice(0, 2000) : null,
   } satisfies Form;
   const msg = receiptEmail(p, f, "you@example.com", "Jane");

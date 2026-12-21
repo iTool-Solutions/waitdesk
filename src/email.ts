@@ -232,12 +232,13 @@ export function alertEmail(
   adminUrl: string,
 ): OutgoingEmail {
   const who = s.name || s.email || `#${s.id}`;
-  const subject = `[${p.name}] New ${f.name}: ${who}`.replace(/\s+/g, " ").trim().slice(0, 200);
+  const label = f.kind === "waitlist" ? `${f.name} signup` : f.name;
+  const subject = `[${p.name}] New ${label}: ${who}`.replace(/\s+/g, " ").trim().slice(0, 200);
   const row = (k: string, v: string) =>
     `<tr><td style="padding:6px 12px 6px 0;color:#78716c;vertical-align:top;white-space:nowrap">${escapeHtml(k)}</td><td style="padding:6px 0;white-space:pre-wrap;word-break:break-word">${escapeHtml(v)}</td></tr>`;
   const fields = Object.entries(s.data).map(([k, v]) => row(k, display(v))).join("");
   const meta = s.meta ? Object.entries(s.meta).map(([k, v]) => row(k, v)).join("") : "";
-  const inner = `${heading(`New ${f.name}`)}
+  const inner = `${heading(`New ${label}`)}
 <table role="presentation" cellpadding="0" cellspacing="0" style="font-size:14px;line-height:1.5;width:100%">${fields}</table>
 ${meta ? `<p style="font-size:12px;color:#78716c;margin:20px 0 4px">Page details</p><table role="presentation" cellpadding="0" cellspacing="0" style="font-size:12px;color:#78716c;width:100%">${meta}</table>` : ""}
 <p style="font-size:13px;margin:20px 0 0">${s.email ? "Reply to this email to answer them directly. " : ""}<a href="${escapeHtml(adminUrl)}" style="color:#1c1917">Open in admin</a></p>`;
@@ -247,7 +248,8 @@ ${meta ? `<p style="font-size:12px;color:#78716c;margin:20px 0 4px">Page details
     to,
     subject,
     replyTo: s.email ?? undefined,
-    html: layout(p, formVars(p, f, s.name), inner, undefined, `Submission #${s.id} to the ${f.name} form (${f.slug}).`),
-    text: `New ${f.name}\n\n${lines}\n${metaLines ? `\nPage details\n${metaLines}\n` : ""}\nAdmin: ${adminUrl}`,
+    html: layout(p, formVars(p, f, s.name), inner, undefined,
+      f.kind === "waitlist" ? `Confirmed signup #${s.id} on the ${p.name} waitlist.` : `Submission #${s.id} to the ${f.name} form (${f.slug}).`),
+    text: `New ${label}\n\n${lines}\n${metaLines ? `\nPage details\n${metaLines}\n` : ""}\nAdmin: ${adminUrl}`,
   };
 }

@@ -6,6 +6,8 @@
 -->
 <form id="waitlist-form" class="wl" novalidate>
   <input type="email" name="email" placeholder="you@example.com" required autocomplete="email" aria-label="Email address">
+  <!-- Optional extra fields are stored with the signup. Add them to `data` below, e.g.:
+  <input name="company" placeholder="Company" aria-label="Company"> -->
   <!-- Honeypot: hidden from people, bots fill it in -->
   <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
   <div id="wl-turnstile"></div>
@@ -61,6 +63,7 @@
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           product: PRODUCT, email, website: form.website.value,
+          // Extra fields, e.g. data: { company: form.company.value },
           ref: params.get("ref") || undefined,
           source: location.pathname,
           utm_source: params.get("utm_source") || undefined,

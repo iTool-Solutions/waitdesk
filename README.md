@@ -107,6 +107,20 @@ In `/admin`, open a product's settings and scroll to **Emails**:
 
 The preview updates as you type. **Send test** emails both messages to any address, using the *saved* settings. With SES in sandbox mode, that address must be verified in SES.
 
+## Extra waitlist fields
+
+The waitlist is listed with a product's forms in `/admin` (type **Waitlist**). Its settings screen holds the waitlist-only options (on/off, double opt-in, referral boost, its emails) and lets it collect extra fields beyond the email:
+
+```js
+fetch("https://waitdesk.example.com/join", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ product: "acme", email: "jane@example.com", data: { company: "Acme Inc", role: "CTO" } }),
+});
+```
+
+In a plain HTML form post, every field other than `product`, `email`, `ref`, `website`, `source`, `utm_*` and the Turnstile token is an extra field. Extra fields get the same checks as form fields, and the standard ones can be made required. When someone joins again, their answers are updated. `POST /submit` with `form: "waitlist"` (and the address in `data.email`) works too. Team alerts on confirmed signups can be switched on per product. When the waitlist is switched off, `/join` answers `form_inactive` (410).
+
 ## Forms (contact, feature requests, ...)
 
 Besides waitlists, each product can have any number of forms. The page decides what fields a form has and posts them as one JSON object, so a new form needs no database changes.
@@ -165,7 +179,7 @@ When both are set, waitdesk checks the Access JWT on every admin request and ign
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/join` | Sign up. JSON or form fields: `product`, `email`; optional `ref`, `source`, `utm_source`, `utm_medium`, `utm_campaign`, `cf-turnstile-response` |
+| `POST` | `/join` | Sign up. JSON or form fields: `product`, `email`; optional `ref`, `source`, `utm_source`, `utm_medium`, `utm_campaign`, `cf-turnstile-response`, and extra fields in `data` |
 | `POST` | `/submit` | Submit a form. JSON `{ product, form, data, meta? }` or plain form fields |
 | `GET` | `/confirm?t=…` | Confirmation link from the email |
 | `GET` / `POST` | `/unsubscribe?t=…` | GET shows a confirm button; POST unsubscribes (also the one-click target) |

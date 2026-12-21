@@ -35,6 +35,8 @@ export interface Form {
   receipt_subject: string | null;
   receipt_body: string | null;
   success_redirect_url: string | null;
+  kind: "form" | "waitlist";
+  alerts_enabled: number;
   created_at: string;
 }
 
@@ -47,6 +49,7 @@ export interface Signup {
   referred_by: number | null;
   referral_count: number;
   confirm_sent_at: string | null;
+  extra: string | null;
 }
 
 const enc = new TextEncoder();

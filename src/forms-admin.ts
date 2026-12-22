@@ -5,7 +5,7 @@ import { clip, json, log, normalizeEmail, type Form, type Product } from "./util
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
 const STATUSES = ["new", "read", "archived", "spam"] as const;
-const MAX_IDS = 90; // D1 allows 100 bound parameters per query
+export const MAX_IDS = 90; // D1 allows 100 bound parameters per query
 
 async function productId(env: Env, slug: unknown): Promise<number | null> {
   const s = clip(slug, 40);
@@ -126,7 +126,7 @@ export async function listSubmissions(url: URL, env: Env): Promise<Response> {
   return json({ submissions, limit, offset });
 }
 
-function readIds(b: Record<string, unknown> | null): number[] | null {
+export function readIds(b: Record<string, unknown> | null): number[] | null {
   const ids = Array.isArray(b?.ids) ? b!.ids : [];
   if (!ids.length || ids.length > MAX_IDS || !ids.every((x) => Number.isInteger(x) && (x as number) > 0)) return null;
   return ids as number[];

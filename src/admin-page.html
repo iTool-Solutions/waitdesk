@@ -22,6 +22,7 @@
   button.ghost,.btn.ghost{background:#fff;color:var(--fg);border-color:var(--line)}
   button.danger{background:#fff;color:var(--danger);border-color:#fecaca}
   button.danger.solid{background:var(--danger);color:#fff;border-color:var(--danger)}
+  button.sm{padding:2px 10px;font-size:13px}td.act{width:1%;text-align:right}
   button[disabled]{opacity:.5;cursor:default}
   form.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:16px}
   label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
@@ -98,11 +99,14 @@
     <h1 id="wl-title">Waitlist</h1>
     <div class="row"><a id="export" class="btn ghost" href="#">Export CSV</a><a class="btn ghost" id="wl-edit" href="#">Edit waitlist</a></div>
   </div>
-  <div class="row" style="margin-bottom:12px">
+  <div class="bulk">
     <select id="status-filter"><option value="">All statuses</option><option>confirmed</option><option>pending</option><option>unsubscribed</option></select>
+    <span style="flex:1"></span>
+    <span class="muted" id="wl-selected"></span>
+    <button class="danger" id="wl-delete" type="button" disabled>Delete</button>
   </div>
   <table id="signups"><thead><tr>
-    <th>Email</th><th>Status</th><th class="num">Referrals</th><th>Details</th><th>Joined</th>
+    <th style="width:32px"><input type="checkbox" id="wl-all" aria-label="Select all"></th><th>Email</th><th>Status</th><th class="num">Referrals</th><th>Details</th><th>Joined</th><th></th>
   </tr></thead><tbody></tbody></table>
   <div class="row" style="margin-top:10px"><button class="ghost" id="more" type="button" hidden>Load more</button></div>
 </section>
@@ -241,7 +245,7 @@
     <button class="danger" data-bulk="delete" disabled>Delete</button>
   </div>
   <table id="subs"><thead><tr>
-    <th style="width:32px"><input type="checkbox" id="in-all" aria-label="Select all"></th><th>From</th><th>Message</th><th>Status</th><th>Received</th>
+    <th style="width:32px"><input type="checkbox" id="in-all" aria-label="Select all"></th><th>From</th><th>Message</th><th>Status</th><th>Received</th><th></th>
   </tr></thead><tbody></tbody></table>
   <div class="row" style="margin-top:10px"><button class="ghost" id="in-more" type="button" hidden>Load more</button></div>
 </section>
@@ -252,7 +256,7 @@
 <dialog id="signup-dialog">
   <div class="dh"><strong id="sg-title"></strong><button class="ghost" data-close type="button">Close</button></div>
   <div class="db"><dl class="kv" id="sg-fields"></dl></div>
-  <div class="df"><a class="btn" id="sg-reply" href="#">Email them</a></div>
+  <div class="df"><a class="btn" id="sg-reply" href="#">Email them</a><span style="flex:1"></span><button class="danger" id="sg-delete" type="button">Delete</button></div>
 </dialog>
 
 <!-- Submission popup -->
@@ -319,6 +323,16 @@ function confirmBox(title, text, okLabel) {
   });
 }
 
+/** A row's own Delete button; the click doesn't open the row. */
+function deleteCell(label, onDelete) {
+  const td = el("td", undefined, "act"); const b = el("button", "Delete", "danger sm");
+  b.type = "button"; b.setAttribute("aria-label", "Delete " + label);
+  b.onclick = onDelete; td.append(b); td.onclick = (e) => e.stopPropagation();
+  return td;
+}
+/** The API takes at most 90 ids per call. */
+async function deleteIds(path, ids) { for (let i = 0; i < ids.length; i += 90) await post(path, { ids: ids.slice(i, i + 90) }); }
+
 // ---------- Data ----------
 let products = [];
 async function loadProducts() { products = (await api("/admin/api/products")).products; return products; }
@@ -368,6 +382,7 @@ async function productsView() {
 
 // ---------- Product: its forms ----------
 let current = null, offset = 0;
+const wlSelected = new Set();
 async function productView(slug) {
   show("product");
   current = await productBySlug(slug);
@@ -411,7 +426,7 @@ function signupDetails(s) {
 }
 
 async function loadSignups(reset) {
-  if (reset) { offset = 0; $("#signups tbody").replaceChildren(); }
+  if (reset) { offset = 0; wlSelected.clear(); $("#signups tbody").replaceChildren(); $("#wl-all").checked = false; }
   const st = $("#status-filter").value;
   const q = new URLSearchParams({ product: current.slug, limit: "100", offset: String(offset) });
   if (st) q.set("status", st);
@@ -420,14 +435,40 @@ async function loadSignups(reset) {
   const tb = $("#signups tbody");
   for (const s of signups) {
     const tr = el("tr", undefined, "click"); const stc = el("td"); stc.append(el("span", s.status, "pill " + s.status));
-    tr.append(el("td", s.email), stc, el("td", s.referral_count, "num"), el("td", signupDetails(s), "muted clip"), el("td", when(s.created_at)));
+    tr.dataset.id = s.id;
+    const cb = el("td"); const box = el("input"); box.type = "checkbox"; box.setAttribute("aria-label", "Select " + s.email);
+    box.onclick = () => { box.checked ? wlSelected.add(s.id) : wlSelected.delete(s.id); syncSignupBulk(); };
+    cb.append(box); cb.onclick = (e) => e.stopPropagation();
+    tr.append(cb, el("td", s.email), stc, el("td", s.referral_count, "num"), el("td", signupDetails(s), "muted clip"), el("td", when(s.created_at)), deleteCell(s.email, () => removeSignups([s.id], s.email)));
     tr.onclick = () => openSignup(s);
     tb.append(tr);
   }
-  if (reset && !signups.length) emptyRow(tb, 5, "No signups yet.");
+  if (reset && !signups.length) emptyRow(tb, 7, st ? "Nothing here." : "No signups yet.");
   offset += signups.length;
   $("#more").hidden = signups.length < 100;
+  syncSignupBulk();
 }
+function syncSignupBulk() {
+  const n = wlSelected.size;
+  $("#wl-selected").textContent = n ? n + " selected" : "";
+  $("#wl-delete").disabled = !n;
+}
+async function removeSignups(ids, email) {
+  const ok = await confirmBox("Delete " + (email || (ids.length === 1 ? "this signup" : ids.length + " signups")) + "?",
+    "This can't be undone. Everyone behind them moves up, and any referral credit they earned someone is removed. They can join again later.", "Delete");
+  if (!ok) return;
+  try {
+    await deleteIds("/admin/api/signups/delete", ids);
+    toast(ids.length === 1 ? "Deleted" : "Deleted " + ids.length + " signups");
+  } catch (err) { toast("Couldn't delete: " + err.message); }
+  await loadSignups(true).catch((err) => toast("Couldn't load: " + err.message));
+}
+$("#wl-delete").onclick = () => removeSignups(Array.from(wlSelected));
+$("#wl-all").onclick = () => {
+  const on = $("#wl-all").checked;
+  $$("#signups tbody input[type=checkbox]").forEach((b) => { b.checked = on; const id = Number(b.closest("tr").dataset.id); on ? wlSelected.add(id) : wlSelected.delete(id); });
+  syncSignupBulk();
+};
 $("#status-filter").onchange = () => loadSignups(true);
 $("#more").onclick = () => loadSignups(false);
 
@@ -443,6 +484,7 @@ function openSignup(s) {
   for (const [k, v] of rows) dl.append(el("dt", k), el("dd", String(v)));
   $("#sg-reply").href = "mailto:" + s.email;
   $("#sg-reply").hidden = s.status === "unsubscribed";
+  $("#sg-delete").onclick = () => { $("#signup-dialog").close(); removeSignups([s.id], s.email); };
   $("#signup-dialog").showModal();
 }
 
@@ -772,11 +814,11 @@ async function loadSubs(reset) {
     cb.append(box); cb.onclick = (e) => e.stopPropagation();
     const from = el("td"); from.append(el("div", s.name || s.email || "Anonymous"), el("div", s.name ? (s.email || "") : "", "muted"));
     const stc = el("td"); stc.append(el("span", s.status, "pill " + s.status));
-    tr.append(cb, from, el("td", summary(s.data || {}), "clip"), stc, el("td", when(s.created_at)));
+    tr.append(cb, from, el("td", summary(s.data || {}), "clip"), stc, el("td", when(s.created_at)), deleteCell("submission from " + (s.name || s.email || "Anonymous"), () => removeAndReload([s.id])));
     tr.onclick = () => openSub(s);
     tb.append(tr);
   }
-  if (reset && !submissions.length) emptyRow(tb, 5, st ? "Nothing here." : "No submissions yet.");
+  if (reset && !submissions.length) emptyRow(tb, 6, st ? "Nothing here." : "No submissions yet.");
   inOffset += submissions.length;
   $("#in-more").hidden = submissions.length < 100;
   syncBulk();
@@ -798,16 +840,19 @@ async function setStatus(ids, status) { await post("/admin/api/submissions/statu
 async function removeSubs(ids) {
   const ok = await confirmBox("Delete " + (ids.length === 1 ? "this submission" : ids.length + " submissions") + "?", "This can't be undone.", "Delete");
   if (!ok) return false;
-  await post("/admin/api/submissions/delete", { ids });
+  await deleteIds("/admin/api/submissions/delete", ids);
   toast(ids.length === 1 ? "Deleted" : "Deleted " + ids.length + " submissions");
   return true;
 }
+async function removeAndReload(ids) {
+  try { if (await removeSubs(ids)) await loadSubs(true); } catch (err) { toast("Couldn't delete: " + err.message); }
+}
 
 $$("[data-bulk]").forEach((b) => b.onclick = async () => {
+  if (b.dataset.bulk === "delete") return removeAndReload(Array.from(selected));
   const ids = Array.from(selected).slice(0, 90);
   try {
-    if (b.dataset.bulk === "delete") { if (!(await removeSubs(ids))) return; }
-    else { await setStatus(ids, b.dataset.bulk); toast("Updated " + ids.length); }
+    await setStatus(ids, b.dataset.bulk); toast("Updated " + ids.length);
     await loadSubs(true);
   } catch (err) { toast("Couldn't update: " + err.message); }
 });
@@ -840,10 +885,7 @@ $$("#sub-dialog [data-set]").forEach((b) => b.onclick = async () => {
   try { await setStatus([openRow.id], b.dataset.set); openRow.status = b.dataset.set; markRow(openRow); toast("Marked " + b.dataset.set); $("#sub-dialog").close(); }
   catch (err) { toast("Couldn't update: " + err.message); }
 });
-$("#sd-delete").onclick = async () => {
-  $("#sub-dialog").close();
-  try { if (await removeSubs([openRow.id])) await loadSubs(true); } catch (err) { toast("Couldn't delete: " + err.message); }
-};
+$("#sd-delete").onclick = () => { $("#sub-dialog").close(); removeAndReload([openRow.id]); };
 $$("dialog [data-close]").forEach((b) => b.onclick = () => b.closest("dialog").close());
 
 route();

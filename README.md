@@ -121,6 +121,8 @@ fetch("https://waitdesk.example.com/join", {
 
 In a plain HTML form post, every field other than `product`, `email`, `ref`, `website`, `source`, `utm_*` and the Turnstile token is an extra field. Extra fields get the same checks as form fields, and the standard ones can be made required. When someone joins again, their answers are updated. `POST /submit` with `form: "waitlist"` (and the address in `data.email`) works too. Team alerts on confirmed signups can be switched on per product. When the waitlist is switched off, `/join` answers `form_inactive` (410).
 
+To delete signups, use **Delete** on a row, or select several first. It is permanent: people behind them move up, people they referred stay on the list, and whoever referred them loses that referral credit. They can join again later.
+
 ## Forms (contact, feature requests, ...)
 
 Besides waitlists, each product can have any number of forms. The page decides what fields a form has and posts them as one JSON object, so a new form needs no database changes.
@@ -187,6 +189,7 @@ When both are set, waitdesk checks the Access JWT on every admin request and ign
 | `GET` | `/admin/api/products` | Products with counts |
 | `POST` | `/admin/api/products` | Create or update a product (JSON) |
 | `GET` | `/admin/api/signups?product=…&status=…` | List signups |
+| `POST` | `/admin/api/signups/delete` | Permanently delete signups by `ids` (up to 90) |
 | `GET` | `/admin/api/export?product=…&status=…` | CSV export |
 | `POST` | `/admin/api/preview` | Render an email from unsaved product settings (`type`: `confirm` or `welcome`) |
 | `POST` | `/admin/api/test-email` | Send both emails to `to` using the saved settings for `slug` |

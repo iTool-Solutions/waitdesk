@@ -3,7 +3,8 @@ import { clip, json, log, normalizeEmail, safeEqual, type Product } from "./util
 import ADMIN_HTML from "./admin-page.html";
 import { confirmEmail, EMAIL_DEFAULTS, EMAIL_FIELDS, sendEmail, welcomeEmail } from "./email";
 import {
-  deleteSubmissions, exportSubmissions, listForms, listSubmissions, previewReceipt, sendFormTest, setSubmissionStatus, upsertForm,
+  deleteSubmissions, exportSubmissions, listForms, listSubmissions, MAX_IDS, previewReceipt, readIds, sendFormTest,
+  setSubmissionStatus, upsertForm,
 } from "./forms-admin";
 
 let jwks: ReturnType<typeof createRemoteJWKSet> | null = null; // caches public keys only, no request state
@@ -227,6 +228,29 @@ async function listSignups(url: URL, env: Env): Promise<Response> {
   return json({ signups, limit, offset });
 }
 
+/**
+ * POST /admin/api/signups/delete { ids: [...] }: permanent. People the signup referred stay on the list
+ * without a referrer, and whoever referred it loses the credit for it.
+ */
+async function deleteSignups(req: Request, env: Env): Promise<Response> {
+  const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const ids = readIds(b);
+  if (!ids) return json({ error: `ids must be a list of 1 to ${MAX_IDS} signup ids` }, 400);
+  const list = ids.map((_, i) => `?${i + 1}`).join(", ");
+  const [, , res] = await env.DB.batch([
+    // confirmed_at stays set after an unsubscribe, so it marks every signup that earned its referrer a credit.
+    env.DB.prepare(
+      `UPDATE signups SET referral_count = MAX(0, referral_count - (
+         SELECT COUNT(*) FROM signups d WHERE d.referred_by = signups.id AND d.confirmed_at IS NOT NULL AND d.id IN (${list})))
+       WHERE id IN (SELECT referred_by FROM signups WHERE id IN (${list}) AND confirmed_at IS NOT NULL)`,
+    ).bind(...ids),
+    env.DB.prepare(`UPDATE signups SET referred_by = NULL WHERE referred_by IN (${list})`).bind(...ids),
+    env.DB.prepare(`DELETE FROM signups WHERE id IN (${list})`).bind(...ids),
+  ]);
+  log("info", "admin.signups_deleted", { count: res.meta.changes });
+  return json({ ok: true, deleted: res.meta.changes });
+}
+
 function csvCell(v: unknown): string {
   if (v === null || v === undefined) return "";
   let s = Array.isArray(v) ? v.map(String).join("; ") : String(v);
@@ -305,6 +329,7 @@ export async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext)
   if (path === "/admin/api/products" && req.method === "GET") return listProducts(env);
   if (path === "/admin/api/products" && req.method === "POST") return upsertProduct(req, env);
   if (path === "/admin/api/signups" && req.method === "GET") return listSignups(url, env);
+  if (path === "/admin/api/signups/delete" && req.method === "POST") return deleteSignups(req, env);
   if (path === "/admin/api/export" && req.method === "GET") return await exportCsv(url, env, ctx);
   if (path === "/admin/api/email-defaults" && req.method === "GET") return json(EMAIL_DEFAULTS);
   if (path === "/admin/api/preview" && req.method === "POST") return previewEmail(req, url);

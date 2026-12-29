@@ -18,6 +18,9 @@ export const MAX_OPTION = 200;
 const MAX_TEXT = 500;
 const MAX_TEXTAREA = 5000;
 
+/** An input with one of these names hides the form method or property the snippets call (form.elements, form.reset(), ...). */
+const FORM_DOM_NAMES = new Set(["elements", "reset", "checkvalidity", "reportvalidity", "queryselector", "queryselectorall", "addeventlistener"]);
+
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
 export const hasOptions = (t: CustomFieldType): boolean => t === "select" || t === "multiselect";
@@ -44,7 +47,7 @@ export function readCustomFields(raw: unknown, reserved: ReadonlySet<string>): {
     if (!label || label.length > 120) return { error: "Every custom field needs a label of up to 120 characters" };
     const key = typeof f.key === "string" ? f.key.trim() : "";
     if (!KEY_RE.test(key)) return { error: `"${label}": the key must start with a letter and use only letters, digits, - and _ (up to 64)` };
-    if (reserved.has(key.toLowerCase()) || key in Object.prototype) return { error: `"${label}": the key "${key}" is reserved. Pick another one.` };
+    if (reserved.has(key.toLowerCase()) || FORM_DOM_NAMES.has(key.toLowerCase()) || key in Object.prototype) return { error: `"${label}": the key "${key}" is reserved. Pick another one.` };
     if (seen.has(key)) return { error: `Two custom fields use the key "${key}"` };
     seen.add(key);
     const type = f.type as CustomFieldType;

@@ -590,7 +590,7 @@ function customFieldEditor(box) {
 
   /** "Team size?" → team_size, kept clear of the standard fields and the other rows. */
   function keyFrom(label, row) {
-    const taken = new Set([...STANDARD.map(([k]) => k), "message", "product", "form", "website", "turnstile", "source", "utm_source", "utm_medium", "utm_campaign", "ref", "constructor", ...rows().filter((r) => r !== row).map((r) => r.keyInput.value)]);
+    const taken = new Set([...STANDARD.map(([k]) => k), "message", "product", "form", "website", "turnstile", "source", "utm_source", "utm_medium", "utm_campaign", "ref", "constructor", "elements", "reset", ...rows().filter((r) => r !== row).map((r) => r.keyInput.value)]);
     let base = label.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^[^a-z]+|_+$/g, "").slice(0, 50) || "field";
     let key = base;
     for (let n = 2; taken.has(key); n++) key = base + "_" + n;

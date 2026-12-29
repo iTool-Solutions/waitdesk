@@ -6,8 +6,10 @@
 -->
 <form id="waitlist-form" class="wl" novalidate>
   <input type="email" name="email" placeholder="you@example.com" required autocomplete="email" aria-label="Email address">
-  <!-- Optional extra fields are stored with the signup. Add them to `data` below, e.g.:
-  <input name="company" placeholder="Company" aria-label="Company"> -->
+  <!-- fields:start
+  Optional extra fields are stored with the signup. Every named input you add here is sent, e.g.:
+  <label>Company <input name="company"></label>
+  fields:end -->
   <!-- Honeypot: hidden from people, bots fill it in -->
   <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
   <div id="wl-turnstile"></div>
@@ -18,6 +20,11 @@
 <style>
   .wl{display:flex;flex-wrap:wrap;gap:8px;max-width:440px}
   .wl input[type=email]{flex:1 1 220px;padding:12px 14px;border:1px solid #d6d3d1;border-radius:10px;font:inherit}
+  .wl label,.wd-multi{flex-basis:100%;display:flex;flex-direction:column;gap:4px;font-size:14px}
+  .wl label input,.wl label select,.wl label textarea{padding:12px 14px;border:1px solid #d6d3d1;border-radius:10px;font:inherit;background:#fff}
+  .wd-multi details{border:1px solid #d6d3d1;border-radius:10px;padding:12px 14px;color:#1c1917}
+  .wd-multi summary{cursor:pointer}
+  .wd-multi details label{display:flex;flex-direction:row;align-items:center;gap:8px;margin-top:8px}
   .wl button{padding:12px 18px;border:0;border-radius:10px;background:#1c1917;color:#fff;font:inherit;font-weight:600;cursor:pointer}
   .wl button[disabled]{opacity:.6;cursor:wait}
   .wl-msg{flex-basis:100%;margin:4px 0 0;font-size:14px;line-height:1.5}
@@ -52,10 +59,28 @@
     msg.textContent = `You're confirmed${params.get("position") ? ` and #${params.get("position")} on the list` : ""}. We'll email you at launch.`;
   }
 
+  // Multiple select: the closed dropdown shows what's picked.
+  const multis = [...form.querySelectorAll(".wd-multi")];
+  const picked = (m) => [...m.querySelectorAll("input:checked")].map((i) => i.value);
+  const syncMultis = () => multis.forEach((m) => { m.querySelector("summary").textContent = picked(m).join(", ") || "Choose…"; });
+  multis.forEach((m) => m.addEventListener("change", syncMultis));
+  form.addEventListener("reset", () => setTimeout(syncMultis));
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const email = form.email.value.trim();
     if (!form.email.checkValidity()) { msg.textContent = "Please enter a valid email address."; return; }
+    if (!form.checkValidity()) { msg.textContent = "Please fill in the required fields."; form.reportValidity(); return; }
+    const missing = multis.find((m) => "required" in m.dataset && !picked(m).length);
+    if (missing) { msg.textContent = `Please choose at least one: ${missing.getAttribute("aria-label")}.`; missing.querySelector("details").open = true; return; }
+
+    const extra = {};
+    for (const el of form.elements) {
+      if (!el.name || ["email", "website", "cf-turnstile-response"].includes(el.name)) continue;
+      if (el.type === "checkbox") { if (el.checked) (extra[el.name] ||= []).push(el.value); }
+      else if ((el.type !== "radio" || el.checked) && el.value.trim()) extra[el.name] = el.value;
+    }
+
     btn.disabled = true; msg.textContent = "Joining…";
     try {
       const res = await fetch(`${WAITLIST_API}/join`, {
@@ -63,7 +88,7 @@
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           product: PRODUCT, email, website: form.website.value,
-          // Extra fields, e.g. data: { company: form.company.value },
+          data: extra,
           ref: params.get("ref") || undefined,
           source: location.pathname,
           utm_source: params.get("utm_source") || undefined,
@@ -74,12 +99,12 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
-        const errors = { invalid_email: "Please enter a valid email address.", rate_limited: "Too many attempts. Please try again in a few minutes.", verification_failed: "Verification failed. Please try again." };
+        const errors = { invalid_data: `Please check: ${(data.fields || []).join(", ") || "your answers"}.`, form_inactive: "This waitlist is closed right now.", invalid_email: "Please enter a valid email address.", rate_limited: "Too many attempts. Please try again in a few minutes.", verification_failed: "Verification failed. Please try again." };
         msg.textContent = errors[data.error] || "Something went wrong. Please try again.";
         if (window.turnstile && TURNSTILE_SITE_KEY) turnstile.reset("#wl-turnstile");
         return;
       }
-      form.email.value = "";
+      form.reset();
       if (data.status === "confirmed" && !data.position) { msg.textContent = "You're already on the list. We'll be in touch."; return; }
       msg.textContent = data.status === "pending"
         ? `Almost there${data.position ? ` (you're #${data.position})` : ""}. Check your inbox and click the link to confirm.`

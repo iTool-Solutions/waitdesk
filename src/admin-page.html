@@ -51,6 +51,11 @@
   .fields{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
   .fields label{flex-direction:row;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:6px 6px 6px 10px;color:var(--fg);font-size:14px}
   .fields select{padding:4px 6px}
+  .custom{grid-column:1/-1;display:flex;flex-direction:column;gap:8px}
+  .custom .cf{display:grid;grid-template-columns:2fr 1.6fr 1fr 1.4fr auto;gap:8px;align-items:end;border:1px solid var(--line);border-radius:8px;padding:10px}
+  .custom .cf label{min-width:0}.custom .cf input,.custom .cf select,.custom .cf textarea{width:100%}
+  .custom .cf .opts{grid-column:1/-1}.custom .cf .tools{display:flex;gap:4px}
+  .custom .cf .tools button{padding:7px 10px}
   .bulk{display:flex;gap:6px;align-items:center;margin:0 0 10px;flex-wrap:wrap}
   .empty{background:#fff;border:1px dashed var(--line);border-radius:10px;padding:32px;text-align:center;color:var(--muted)}
   dialog{border:0;border-radius:12px;padding:0;max-width:640px;width:calc(100% - 32px);box-shadow:0 20px 50px rgba(0,0,0,.2)}
@@ -62,7 +67,7 @@
   dl.kv dt{color:var(--muted)}dl.kv dd{margin:0;white-space:pre-wrap;word-break:break-word}
   #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--fg);color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none}
   #toast.on{opacity:1}
-  @media (max-width:700px){form.grid{grid-template-columns:1fr}.fields{grid-template-columns:1fr 1fr}}
+  @media (max-width:700px){form.grid{grid-template-columns:1fr}.fields{grid-template-columns:1fr 1fr}.custom .cf{grid-template-columns:1fr 1fr}}
 </style></head>
 <body>
 <header class="top"><div class="in"><a class="brand" href="#/">Waitdesk</a><span class="muted">Waitlists and forms for all your products</span></div></header>
@@ -120,8 +125,9 @@
     <p class="hint">When off, <code>/join</code> answers <code>form_inactive</code>. Useful for products that only need a contact form.</p>
 
     <div class="section">Extra fields</div>
-    <p class="hint">Email is always collected. Pick the standard fields the signup form asks for; the page can also send any other fields, and they're stored with the signup. When someone joins again, their answers are updated.</p>
+    <p class="hint">Email is always collected. Pick the standard fields the signup form asks for, and add your own below. When someone joins again, their answers are updated.</p>
     <div class="fields" id="we-fields"></div>
+    <div class="custom" id="we-custom"></div>
 
     <div class="section">Team alert</div>
     <label class="full check"><input name="alerts_enabled" type="checkbox"> Email the team for each confirmed signup</label>
@@ -159,6 +165,12 @@
     <div class="full row"><button type="submit">Save waitlist</button><a class="btn ghost" id="we-cancel" href="#">Cancel</a></div>
     <div class="full msg" id="we-msg"></div>
   </form>
+
+  <div id="we-embed">
+    <div class="head" style="margin:24px 0 8px"><h2 style="margin:0">Add it to your page</h2><button class="ghost" type="button" id="we-copy">Copy code</button></div>
+    <p class="muted">Paste this into your page. It has the fields you saved, so copy it again after changing them. If you use Turnstile, set <code>TURNSTILE_SITE_KEY</code>.</p>
+    <pre id="we-embed-code" style="max-height:320px"></pre>
+  </div>
 </section>
 
 <!-- ===== Add / edit product ===== -->
@@ -192,8 +204,9 @@
     <label class="full check"><input name="active" type="checkbox" checked> Accept new submissions</label>
 
     <div class="section">Fields</div>
-    <p class="hint">Standard fields get built-in checks (valid email, phone with at least 6 digits, length limits). The page can also send any other fields; they're stored as sent.</p>
+    <p class="hint">Standard fields get built-in checks (valid email, phone with at least 6 digits, length limits). Add your own fields below.</p>
     <div class="fields" id="fe-fields"></div>
+    <div class="custom" id="fe-custom"></div>
 
     <div class="section">Team alert</div>
     <label class="full check"><input name="alerts_enabled" type="checkbox" checked> Email the team for each new submission (replying answers the person directly)</label>
@@ -222,9 +235,11 @@
   </form>
 
   <div id="fe-embed" hidden>
-    <h2>Add it to your page</h2>
-    <p class="muted">Copy <code>snippets/contact-form.html</code> from the repo and set these values, or post JSON yourself:</p>
-    <pre id="fe-embed-code"></pre>
+    <div class="head" style="margin:24px 0 8px"><h2 style="margin:0">Add it to your page</h2><button class="ghost" type="button" id="fe-copy">Copy code</button></div>
+    <p class="muted">Paste this into your page. It has the fields you saved, so copy it again after changing them. If you use Turnstile, set <code>TURNSTILE_SITE_KEY</code>.</p>
+    <pre id="fe-embed-code" style="max-height:320px"></pre>
+    <p class="muted">Or post JSON yourself:</p>
+    <pre id="fe-embed-json"></pre>
   </div>
 </section>
 
@@ -381,7 +396,7 @@ async function productsView() {
 }
 
 // ---------- Product: its forms ----------
-let current = null, offset = 0;
+let current = null, offset = 0, wlLabels = {};
 const wlSelected = new Set();
 async function productView(slug) {
   show("product");
@@ -415,8 +430,14 @@ async function waitlistView(slug) {
   crumbs($("#wl-crumbs"), [["Products", "#/"], [current.name, base]]);
   $("#wl-title").textContent = current.name + " waitlist";
   $("#wl-edit").href = base + "/forms/waitlist/edit";
+  wlLabels = labelsOf((await loadForms(slug)).find((x) => x.kind === "waitlist"));
   await loadSignups(true);
 }
+
+/** Custom field key → label, for showing entries. */
+function labelsOf(form) { return Object.fromEntries(customOf(form).map((f) => [f.key, f.label])); }
+const customOf = (form) => JSON.parse((form && form.custom_fields) || "[]");
+const labelFor = (labels, k) => (Object.hasOwn(labels, k) ? labels[k] : k);
 
 function signupDetails(s) {
   const e = s.extra || {};
@@ -476,7 +497,7 @@ function openSignup(s) {
   $("#sg-title").textContent = s.email;
   const dl = $("#sg-fields"); dl.replaceChildren();
   const rows = [["status", s.status], ["referrals", s.referral_count], ["ref code", s.ref_code]];
-  for (const [k, v] of Object.entries(s.extra || {})) rows.push([k, Array.isArray(v) ? v.join(", ") : v]);
+  for (const [k, v] of Object.entries(s.extra || {})) rows.push([labelFor(wlLabels, k), Array.isArray(v) ? v.join(", ") : v]);
   for (const k of ["source", "utm_source", "utm_medium", "utm_campaign"]) if (s[k]) rows.push([k.replace("_", " "), s[k]]);
   rows.push(["joined", when(s.created_at)]);
   if (s.confirmed_at) rows.push(["confirmed", when(s.confirmed_at)]);
@@ -557,6 +578,86 @@ function fieldPickers(box, prefix, keys) {
   }
 }
 
+const FIELD_TYPES = [["text","Text, single line"],["textarea","Text, multiple lines"],["email","Email"],["select","Dropdown, single select"],["multiselect","Dropdown, multiple select"],["date","Date"]];
+
+/** Editor for a form's custom fields. set(list) fills it, get() returns the list the API expects. */
+function customFieldEditor(box) {
+  const list = el("div", undefined, "custom");
+  const add = el("button", "Add field", "ghost"); add.type = "button";
+  const foot = el("div", undefined, "row"); foot.append(add);
+  box.replaceChildren(list, foot);
+  const rows = () => Array.from(list.children);
+
+  /** "Team size?" → team_size, kept clear of the standard fields and the other rows. */
+  function keyFrom(label, row) {
+    const taken = new Set([...STANDARD.map(([k]) => k), "message", "product", "form", "website", "turnstile", "source", "utm_source", "utm_medium", "utm_campaign", "ref", "constructor", ...rows().filter((r) => r !== row).map((r) => r.keyInput.value)]);
+    let base = label.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^[^a-z]+|_+$/g, "").slice(0, 50) || "field";
+    let key = base;
+    for (let n = 2; taken.has(key); n++) key = base + "_" + n;
+    return key;
+  }
+
+  function addRow(f) {
+    const saved = !!f;
+    f = f || { key: "", label: "", type: "text", required: false };
+    const row = el("div", undefined, "cf");
+    const labeled = (text, node, cls) => { const l = el("label", undefined, cls); l.append(text, node); return l; };
+    const select = (pairs, value) => { const s = el("select"); for (const [v, t] of pairs) { const o = el("option", t); o.value = v; s.append(o); } s.value = value; return s; };
+
+    const label = el("input"); label.required = true; label.maxLength = 120; label.placeholder = "Team size"; label.value = f.label;
+    const type = select(FIELD_TYPES, f.type);
+    const required = select([["", "Optional"], ["1", "Required"]], f.required ? "1" : "");
+    const key = el("input"); key.required = true; key.maxLength = 64; key.pattern = "[A-Za-z][A-Za-z0-9_\\-]*"; key.placeholder = "team_size"; key.value = f.key;
+    key.readOnly = saved; // entries are stored under it
+    key.title = saved ? "Entries are stored under this key, so it can't change" : "The name the page sends. Letters, digits, - and _";
+    const options = el("textarea"); options.rows = 4; options.placeholder = "1-10\n11-50\n51+"; options.value = (f.options || []).join("\n");
+    const optionsLabel = labeled("Options, one per line", options, "opts");
+
+    let ownKey = saved;
+    key.oninput = () => { ownKey = !!key.value; };
+    label.oninput = () => { if (!ownKey) key.value = label.value.trim() ? keyFrom(label.value, row) : ""; };
+    type.onchange = () => {
+      const on = type.value === "select" || type.value === "multiselect";
+      optionsLabel.hidden = !on; options.required = on;
+    };
+
+    const tools = el("div", undefined, "tools");
+    const tool = (text, name, cls, fn) => { const b = el("button", text, cls); b.type = "button"; b.title = name; b.setAttribute("aria-label", name); b.onclick = fn; tools.append(b); };
+    tool("↑", "Move up", "ghost", () => { if (row.previousElementSibling) row.previousElementSibling.before(row); });
+    tool("↓", "Move down", "ghost", () => { if (row.nextElementSibling) row.nextElementSibling.after(row); });
+    tool("Remove", "Remove field", "danger", () => row.remove());
+
+    row.append(labeled("Label", label), labeled("Type", type), labeled("Required?", required), labeled("Key", key), tools, optionsLabel);
+    row.keyInput = key;
+    row.read = () => ({
+      key: key.value.trim(), label: label.value.trim(), type: type.value, required: !!required.value,
+      ...(optionsLabel.hidden ? {} : { options: options.value.split("\n").map((s) => s.trim()).filter(Boolean) }),
+    });
+    type.onchange();
+    list.append(row);
+    return label;
+  }
+  add.onclick = () => addRow().focus();
+  return {
+    set: (fields) => { list.replaceChildren(); fields.forEach((f) => addRow(f)); },
+    get: () => rows().map((r) => r.read()),
+  };
+}
+
+/** Shows the paste-ready HTML for a saved form. */
+async function loadSnippet(node, product, form) {
+  node.textContent = "Loading…";
+  try { node.textContent = (await api("/admin/api/forms/snippet?" + new URLSearchParams({ product, form }))).html; }
+  catch (err) { node.textContent = "Couldn't load the code: " + err.message; }
+}
+async function copyCode(node) {
+  try { await navigator.clipboard.writeText(node.textContent); toast("Copied"); } catch { toast("Couldn't copy. Select the code and copy it."); }
+}
+/** Did a save change what the page's HTML should contain? */
+const fieldsChanged = (form, body) =>
+  JSON.stringify(Object.entries(JSON.parse(form.fields || "{}")).sort()) !== JSON.stringify(Object.entries(body.fields).sort())
+  || JSON.stringify(customOf(form)) !== JSON.stringify(body.custom_fields);
+
 function syncAlerts(form) {
   const on = form.alerts_enabled.checked;
   form.querySelectorAll(".alerts-only").forEach((n) => { n.hidden = !on; });
@@ -574,6 +675,8 @@ async function waitlistEditView(slug) {
   f.active.checked = !!weForm.active;
   const rules = JSON.parse(weForm.fields || "{}");
   for (const [key] of STANDARD) if (key !== "email") f.elements["we_" + key].value = rules[key] || "";
+  weCustom.set(customOf(weForm));
+  loadSnippet($("#we-embed-code"), slug, "waitlist");
   f.alerts_enabled.checked = !!weForm.alerts_enabled;
   f.notify_to.value = JSON.parse(weForm.notify_to || "[]").join("\n");
   syncAlerts(f);
@@ -601,13 +704,21 @@ $("#waitlist-form").onsubmit = async (e) => {
   const fields = {};
   for (const [key] of STANDARD) if (key !== "email") { const v = f.elements["we_" + key].value; if (v) fields[key] = v; }
   try {
-    await post("/admin/api/products", waitlistProductBody());
+    const custom_fields = weCustom.get();
+    const changed = fieldsChanged(weForm, { fields, custom_fields });
+    // The form first: if a field is refused, nothing else is saved.
     await post("/admin/api/forms", {
-      product: weProduct.slug, slug: "waitlist", kind: "waitlist", name: weForm.name || "Waitlist", active: f.active.checked, fields,
+      product: weProduct.slug, slug: "waitlist", kind: "waitlist", name: weForm.name || "Waitlist", active: f.active.checked, fields, custom_fields,
       alerts_enabled: f.alerts_enabled.checked,
       notify_to: f.notify_to.value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean),
     });
+    await post("/admin/api/products", waitlistProductBody());
     await loadProducts();
+    if (changed) {
+      await waitlistEditView(weProduct.slug);
+      toast("Saved. Copy the updated code to your page.");
+      return $("#we-embed").scrollIntoView();
+    }
     toast("Saved the waitlist");
     location.hash = "#/products/" + enc(weProduct.slug) + "/forms/waitlist";
   } catch (err) { setMsg($("#we-msg"), "Couldn't save: " + err.message, true); }
@@ -654,6 +765,9 @@ let feProduct = null, feForm = null;
 
 fieldPickers($("#fe-fields"), "field_", STANDARD);
 fieldPickers($("#we-fields"), "we_", STANDARD.filter(([k]) => k !== "email"));
+const feCustom = customFieldEditor($("#fe-custom")), weCustom = customFieldEditor($("#we-custom"));
+$("#fe-copy").onclick = () => copyCode($("#fe-embed-code"));
+$("#we-copy").onclick = () => copyCode($("#we-embed-code"));
 
 function syncReceipt() {
   const f = $("#form-form"), on = f.send_receipt.checked, email = f.elements.field_email;
@@ -672,6 +786,7 @@ async function formEditView(slug, formSlug) {
     feForm = (await loadForms(slug)).find((x) => x.slug === formSlug);
     if (!feForm) throw new Error("Form not found: " + formSlug);
   }
+  feCustom.set(customOf(feForm));
   const base = "#/products/" + enc(slug);
   f.slug.readOnly = !!feForm;
   if (feForm) {
@@ -710,6 +825,7 @@ function formBody(f) {
     active: f.active.checked,
     alerts_enabled: f.alerts_enabled.checked,
     fields,
+    custom_fields: feCustom.get(),
     notify_to: f.notify_to.value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean),
     success_redirect_url: f.success_redirect_url.value.trim(),
     send_receipt: f.send_receipt.checked,
@@ -725,15 +841,15 @@ function renderEmbed() {
   const rules = JSON.parse(feForm.fields || "{}");
   const sample = {};
   for (const [key] of STANDARD) if (rules[key]) sample[key] = key === "email" ? "jane@example.com" : "...";
-  $("#fe-embed-code").textContent =
-    'const WAITDESK_API = "' + location.origin + '";\n' +
-    'const PRODUCT = "' + feProduct.slug + '";\n' +
-    'const FORM = "' + feForm.slug + '";\n\n' +
-    '// Or post JSON yourself:\n' +
-    'fetch(WAITDESK_API + "/submit", {\n' +
+  for (const c of customOf(feForm)) {
+    sample[c.key] = c.type === "email" ? "jane@example.com" : c.type === "date" ? "2027-01-31" : c.type === "select" ? c.options[0] : c.type === "multiselect" ? c.options.slice(0, 2) : "...";
+  }
+  loadSnippet($("#fe-embed-code"), feProduct.slug, feForm.slug);
+  $("#fe-embed-json").textContent =
+    'fetch("' + location.origin + '/submit", {\n' +
     '  method: "POST",\n' +
     '  headers: { "content-type": "application/json" },\n' +
-    '  body: JSON.stringify({ product: PRODUCT, form: FORM, data: ' + JSON.stringify(sample) + ', "cf-turnstile-response": token }),\n' +
+    '  body: JSON.stringify({ product: "' + feProduct.slug + '", form: "' + feForm.slug + '", data: ' + JSON.stringify(sample) + ', "cf-turnstile-response": token }),\n' +
     '});';
 }
 
@@ -742,7 +858,12 @@ $("#form-form").onsubmit = async (e) => {
   const body = formBody(e.target);
   try {
     await post("/admin/api/forms", body);
-    toast(feForm ? "Saved " + body.name : "Saved. Copy the snippet below to add the form to your page.");
+    if (feForm && fieldsChanged(feForm, body)) {
+      await formEditView(feProduct.slug, feForm.slug);
+      toast("Saved. Copy the updated code to your page.");
+      return $("#fe-embed").scrollIntoView();
+    }
+    toast(feForm ? "Saved " + body.name : "Saved. Copy the code below to add the form to your page.");
     location.hash = "#/products/" + enc(feProduct.slug) + "/forms/" + enc(body.slug) + (feForm ? "" : "/edit");
   } catch (err) { setMsg($("#fe-msg"), "Couldn't save: " + err.message, true); }
 };
@@ -794,7 +915,7 @@ function summary(d) {
   const text = d.description || d.message || d.subject;
   if (text) return String(text);
   const k = Object.keys(d).find((x) => !["name", "email"].includes(x));
-  return k ? k + ": " + (Array.isArray(d[k]) ? d[k].join(", ") : d[k]) : "";
+  return k ? labelFor(labelsOf(inForm), k) + ": " + (Array.isArray(d[k]) ? d[k].join(", ") : d[k]) : "";
 }
 
 async function loadSubs(reset) {
@@ -861,8 +982,9 @@ let openRow = null;
 async function openSub(s) {
   openRow = s;
   $("#sd-title").textContent = (s.name || s.email || "Submission") + " · " + when(s.created_at);
+  const labels = labelsOf(inForm);
   const dl = $("#sd-fields"); dl.replaceChildren();
-  for (const [k, v] of Object.entries(s.data || {})) dl.append(el("dt", k), el("dd", Array.isArray(v) ? v.join(", ") : String(v)));
+  for (const [k, v] of Object.entries(s.data || {})) dl.append(el("dt", labelFor(labels, k)), el("dd", Array.isArray(v) ? v.join(", ") : String(v)));
   const meta = $("#sd-meta"); meta.replaceChildren();
   const m = s.meta || {};
   for (const [k, v] of Object.entries(m)) meta.append(el("dt", k), el("dd", String(v)));

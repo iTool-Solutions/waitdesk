@@ -1,3 +1,4 @@
+import { parseCustomFields } from "./custom-fields";
 import { confirmEmail, sendEmail, welcomeEmail } from "./email";
 import { getForm, notifyWaitlistSignup, parseFieldRules, validateData, WAITLIST_SLUG } from "./forms";
 import { baseUrl, corsHeaders, readBody, verifyTurnstile, wantsHtml as wantsHtmlReply } from "./guard";
@@ -118,7 +119,7 @@ export async function handleJoin(req: Request, env: Env, ctx: ExecutionContext, 
     : Object.fromEntries(Object.entries(body).filter(([k]) => !JOIN_RESERVED.has(k)));
   const rules = parseFieldRules(waitlist?.fields ?? "{}");
   delete rules.email; // the address is the signup itself
-  const cleaned = validateData({ ...(rawExtra as Record<string, unknown>), email: undefined }, rules, false);
+  const cleaned = validateData({ ...(rawExtra as Record<string, unknown>), email: undefined }, rules, false, parseCustomFields(waitlist?.custom_fields));
   if (!cleaned.ok) return json({ ok: false, error: "invalid_data", fields: cleaned.fields, reason: cleaned.reason }, 400, cors);
   const extra = Object.keys(cleaned.data).length ? JSON.stringify(cleaned.data) : null;
 

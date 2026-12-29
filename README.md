@@ -119,13 +119,13 @@ fetch("https://waitdesk.example.com/join", {
 });
 ```
 
-In a plain HTML form post, every field other than `product`, `email`, `ref`, `website`, `source`, `utm_*` and the Turnstile token is an extra field. Extra fields get the same checks as form fields, and the standard ones can be made required. When someone joins again, their answers are updated. `POST /submit` with `form: "waitlist"` (and the address in `data.email`) works too. Team alerts on confirmed signups can be switched on per product. When the waitlist is switched off, `/join` answers `form_inactive` (410).
+In a plain HTML form post, every field other than `product`, `email`, `ref`, `website`, `source`, `utm_*` and the Turnstile token is an extra field. Extra fields get the same checks as form fields. In the settings screen you can make standard fields required, add [custom fields](#custom-fields) and copy the finished signup form. When someone joins again, their answers are updated. `POST /submit` with `form: "waitlist"` (and the address in `data.email`) works too. Team alerts on confirmed signups can be switched on per product. When the waitlist is switched off, `/join` answers `form_inactive` (410).
 
 To delete signups, use **Delete** on a row, or select several first. It is permanent: people behind them move up, people they referred stay on the list, and whoever referred them loses that referral credit. They can join again later.
 
 ## Forms (contact, feature requests, ...)
 
-Besides waitlists, each product can have any number of forms. The page decides what fields a form has and posts them as one JSON object, so a new form needs no database changes.
+Besides waitlists, each product can have any number of forms. The page decides what fields a form has and posts them as one JSON object, so a new form needs no database changes. You can also define the fields in `/admin` and copy the finished form code from there.
 
 1. **Create the form** in `/admin`: open a product, then **Forms → Add form**. Or use the API:
 
@@ -159,7 +159,31 @@ await fetch("https://waitdesk.example.com/submit", {
 
 Plain HTML form posts work too: every field except `product`, `form`, `website` (the honeypot), `cf-turnstile-response`, `source` and `utm_*` goes into `data`, and the browser is redirected to the form's `success_redirect_url` (or the product's landing page) with `?form=contact&submitted=1`.
 
-**Standard fields** get their own checks: `name` (up to 120 chars), `email` (valid address), `phone` (6 to 20 chars with at least 6 digits), `subject` (200), `company` (120) and `description` (5,000; `message` also counts). A form's `fields` setting marks which of them are `required` or `optional`. Any other key is a custom field: a string up to 5,000 chars, a number, a boolean or a list of up to 20 short strings. Nested objects are rejected. A submission can have at most 50 fields and 32 KB.
+**Standard fields** get their own checks: `name` (up to 120 chars), `email` (valid address), `phone` (6 to 20 chars with at least 6 digits), `subject` (200), `company` (120) and `description` (5,000; `message` also counts). A form's `fields` setting marks which of them are `required` or `optional`. Any other key the form doesn't define is accepted as sent: a string up to 5,000 chars, a number, a boolean or a list of up to 20 short strings. Nested objects are rejected. A submission can have at most 50 fields and 32 KB.
+
+### Custom fields
+
+Under **Edit form → Add field** (or `custom_fields` in the API) you can add up to 40 fields of your own, on forms and on the waitlist:
+
+| Type | API value | Accepts |
+|---|---|---|
+| Email | `email` | A valid address |
+| Text, single line | `text` | Up to 500 chars |
+| Text, multiple lines | `textarea` | Up to 5,000 chars |
+| Dropdown, single select | `select` | One of `options` |
+| Dropdown, multiple select | `multiselect` | A list of `options` |
+| Date | `date` | A real date as `YYYY-MM-DD` |
+
+```json
+"custom_fields": [
+  { "key": "team_size", "label": "Team size", "type": "select", "required": true, "options": ["1-10", "11-50", "51+"] },
+  { "key": "start_date", "label": "Start date", "type": "date" }
+]
+```
+
+`key` is the name the page sends, and `label` is what people see in the form, in `/admin` and in team alerts. Answers that don't fit the type, or a missing required field, are rejected with `invalid_data`. When you update a form through the API and leave `custom_fields` out, the saved ones are kept; send `[]` to remove them. Removing a field doesn't touch entries you already have.
+
+After saving, the settings screen shows the form's HTML with all of its fields, ready to paste into your page. Copy it again whenever you change the fields: pages you already published don't update by themselves.
 
 **Emails:**
 
@@ -195,6 +219,7 @@ When both are set, waitdesk checks the Access JWT on every admin request and ign
 | `POST` | `/admin/api/test-email` | Send both emails to `to` using the saved settings for `slug` |
 | `GET` | `/admin/api/forms?product=…` | Forms for a product, with new and total counts |
 | `POST` | `/admin/api/forms` | Create or update a form (JSON) |
+| `GET` | `/admin/api/forms/snippet?product=…&form=…` | Paste-ready HTML for a form, with its saved fields |
 | `GET` | `/admin/api/submissions?product=…&form=…&status=…` | List submissions (`new`, `read`, `archived`, `spam`) |
 | `POST` | `/admin/api/forms/preview` | Render a form's confirmation email from unsaved settings |
 | `POST` | `/admin/api/forms/test-email` | Send a sample team alert and the confirmation to `to` |

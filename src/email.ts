@@ -1,4 +1,5 @@
 import { AwsClient } from "aws4fetch";
+import { customLabels } from "./custom-fields";
 import { escapeHtml, log, type Form, type Product } from "./util";
 
 export interface OutgoingEmail {
@@ -234,15 +235,17 @@ export function alertEmail(
   const who = s.name || s.email || `#${s.id}`;
   const label = f.kind === "waitlist" ? `${f.name} signup` : f.name;
   const subject = `[${p.name}] New ${label}: ${who}`.replace(/\s+/g, " ").trim().slice(0, 200);
+  const labels = customLabels(f.custom_fields);
+  const labelOf = (k: string) => labels.get(k) ?? k;
   const row = (k: string, v: string) =>
     `<tr><td style="padding:6px 12px 6px 0;color:#78716c;vertical-align:top;white-space:nowrap">${escapeHtml(k)}</td><td style="padding:6px 0;white-space:pre-wrap;word-break:break-word">${escapeHtml(v)}</td></tr>`;
-  const fields = Object.entries(s.data).map(([k, v]) => row(k, display(v))).join("");
+  const fields = Object.entries(s.data).map(([k, v]) => row(labelOf(k), display(v))).join("");
   const meta = s.meta ? Object.entries(s.meta).map(([k, v]) => row(k, v)).join("") : "";
   const inner = `${heading(`New ${label}`)}
 <table role="presentation" cellpadding="0" cellspacing="0" style="font-size:14px;line-height:1.5;width:100%">${fields}</table>
 ${meta ? `<p style="font-size:12px;color:#78716c;margin:20px 0 4px">Page details</p><table role="presentation" cellpadding="0" cellspacing="0" style="font-size:12px;color:#78716c;width:100%">${meta}</table>` : ""}
 <p style="font-size:13px;margin:20px 0 0">${s.email ? "Reply to this email to answer them directly. " : ""}<a href="${escapeHtml(adminUrl)}" style="color:#1c1917">Open in admin</a></p>`;
-  const lines = Object.entries(s.data).map(([k, v]) => `${k}: ${display(v)}`).join("\n");
+  const lines = Object.entries(s.data).map(([k, v]) => `${labelOf(k)}: ${display(v)}`).join("\n");
   const metaLines = s.meta ? Object.entries(s.meta).map(([k, v]) => `${k}: ${v}`).join("\n") : "";
   return {
     to,

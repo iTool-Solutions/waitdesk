@@ -4,12 +4,15 @@
   1. Set WAITDESK_API to your Worker URL, PRODUCT to the product slug and FORM to the form slug (see /admin).
   2. Set TURNSTILE_SITE_KEY if the form sends confirmation emails (they require Turnstile).
   3. Add this page's origin to the product's "allowed origins" in /admin.
+  The easiest way: add the fields in /admin and copy the ready-made code from the form's settings screen.
   Standard fields with built-in checks: name, email, phone, subject, company, description (or message).
 -->
 <form id="wd-form" class="wd" novalidate>
+  <!-- fields:start (your inputs go between these two comments) -->
   <input name="name" placeholder="Your name" autocomplete="name" aria-label="Name">
   <input name="email" type="email" placeholder="you@example.com" required autocomplete="email" aria-label="Email address">
   <textarea name="description" rows="5" placeholder="How can we help?" required aria-label="Message"></textarea>
+  <!-- fields:end -->
   <!-- Honeypot: hidden from people, bots fill it in -->
   <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
   <div id="wd-turnstile"></div>
@@ -19,7 +22,11 @@
 
 <style>
   .wd{display:flex;flex-direction:column;gap:8px;max-width:480px}
-  .wd input,.wd textarea{padding:12px 14px;border:1px solid #d6d3d1;border-radius:10px;font:inherit}
+  .wd label,.wd-multi{display:flex;flex-direction:column;gap:4px;font-size:14px}
+  .wd input,.wd textarea,.wd select{padding:12px 14px;border:1px solid #d6d3d1;border-radius:10px;font:inherit;background:#fff}
+  .wd-multi details{border:1px solid #d6d3d1;border-radius:10px;padding:12px 14px;color:#1c1917}
+  .wd-multi summary{cursor:pointer}
+  .wd-multi details label{display:flex;flex-direction:row;align-items:center;gap:8px;margin-top:8px}
   .wd button{align-self:flex-start;padding:12px 18px;border:0;border-radius:10px;background:#1c1917;color:#fff;font:inherit;font-weight:600;cursor:pointer}
   .wd button[disabled]{opacity:.6;cursor:wait}
   .wd-msg{margin:4px 0 0;font-size:14px;line-height:1.5}
@@ -48,13 +55,22 @@
     s.async = true; document.head.appendChild(s);
   }
 
+  // Multiple select: the closed dropdown shows what's picked.
+  const multis = [...form.querySelectorAll(".wd-multi")];
+  const picked = (m) => [...m.querySelectorAll("input:checked")].map((i) => i.value);
+  const syncMultis = () => multis.forEach((m) => { m.querySelector("summary").textContent = picked(m).join(", ") || "Choose…"; });
+  multis.forEach((m) => m.addEventListener("change", syncMultis));
+  form.addEventListener("reset", () => setTimeout(syncMultis));
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!form.checkValidity()) { msg.textContent = "Please fill in the required fields."; form.reportValidity(); return; }
+    const missing = multis.find((m) => "required" in m.dataset && !picked(m).length);
+    if (missing) { msg.textContent = `Please choose at least one: ${missing.getAttribute("aria-label")}.`; missing.querySelector("details").open = true; return; }
 
     const data = {};
     for (const el of form.elements) {
-      if (!el.name || el.name === "website") continue;
+      if (!el.name || el.name === "website" || el.name === "cf-turnstile-response") continue;
       if ((el.type === "checkbox" || el.type === "radio") && !el.checked) continue;
       if (el.type === "checkbox") (data[el.name] ||= []).push(el.value);
       else if (el.value.trim()) data[el.name] = el.value;

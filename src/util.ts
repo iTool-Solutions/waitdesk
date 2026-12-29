@@ -30,6 +30,7 @@ export interface Form {
   name: string;
   active: number;
   fields: string;     // JSON: {"email":"required","phone":"optional"}
+  custom_fields: string; // JSON: CustomField[], see custom-fields.ts
   notify_to: string;  // JSON array of addresses
   send_receipt: number;
   receipt_subject: string | null;

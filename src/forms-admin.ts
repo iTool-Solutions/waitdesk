@@ -1,6 +1,9 @@
 // Admin API for generic forms and their submissions. Auth and the CSRF guard run in admin.ts first.
+import { readCustomFields } from "./custom-fields";
 import { alertEmail, RECEIPT_DEFAULTS, receiptEmail, sendEmail } from "./email";
-import { STANDARD_FIELDS, WAITLIST_SLUG, type FieldRule, type StandardField } from "./forms";
+import { RESERVED_KEYS, STANDARD_FIELDS, WAITLIST_SLUG, type FieldRule, type StandardField } from "./forms";
+import { baseUrl } from "./guard";
+import { formSnippet } from "./snippet";
 import { clip, json, log, normalizeEmail, type Form, type Product } from "./util";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -67,6 +70,14 @@ export async function upsertForm(req: Request, env: Env): Promise<Response> {
     fields[k as StandardField] = v;
   }
 
+  // Left out = keep what's saved, so callers that don't know about custom fields can't wipe them.
+  let customFields: string | null = null;
+  if (b.custom_fields !== undefined) {
+    const parsed = readCustomFields(b.custom_fields, RESERVED_KEYS);
+    if ("error" in parsed) return json({ error: parsed.error }, 400);
+    customFields = JSON.stringify(parsed.value);
+  }
+
   const notifyRaw = Array.isArray(b.notify_to) ? b.notify_to : [];
   const notify = notifyRaw.map((x) => normalizeEmail(x));
   if (notify.length > 10 || notify.some((x) => !x)) return json({ error: "notify_to must be a list of up to 10 email addresses" }, 400);
@@ -89,20 +100,28 @@ export async function upsertForm(req: Request, env: Env): Promise<Response> {
   const receiptBody = typeof b.receipt_body === "string" ? b.receipt_body.replace(/\r\n/g, "\n").trim().slice(0, 2000) || null : null;
 
   const row = await env.DB.prepare(
-    `INSERT INTO forms (product_id, slug, name, active, fields, notify_to, send_receipt, receipt_subject, receipt_body, success_redirect_url, kind, alerts_enabled)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+    `INSERT INTO forms (product_id, slug, name, active, fields, notify_to, send_receipt, receipt_subject, receipt_body, success_redirect_url, kind, alerts_enabled, custom_fields)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, COALESCE(?13, '[]'))
      ON CONFLICT (product_id, slug) DO UPDATE SET
        name = ?3, active = ?4, fields = ?5, notify_to = ?6, send_receipt = ?7,
-       receipt_subject = ?8, receipt_body = ?9, success_redirect_url = ?10, alerts_enabled = ?12
+       receipt_subject = ?8, receipt_body = ?9, success_redirect_url = ?10, alerts_enabled = ?12,
+       custom_fields = COALESCE(?13, custom_fields)
      RETURNING *`,
   ).bind(
     pid, slug, name, b.active === false ? 0 : 1, JSON.stringify(fields), JSON.stringify(notify),
     sendReceipt ? 1 : 0, receiptSubject, receiptBody, validUrl(b.success_redirect_url),
-    isWaitlist ? "waitlist" : "form", b.alerts_enabled === false ? 0 : 1,
+    isWaitlist ? "waitlist" : "form", b.alerts_enabled === false ? 0 : 1, customFields,
   ).first<Form>();
 
   log("info", "admin.form_saved", { form: slug });
   return json({ ok: true, form: row });
+}
+
+/** GET /admin/api/forms/snippet?product=…&form=…: HTML to paste into a page, with the form's saved fields. */
+export async function getSnippet(req: Request, url: URL, env: Env): Promise<Response> {
+  const form = await formFromQuery(url, env);
+  if (!form) return json({ error: "unknown form" }, 404);
+  return json({ html: formSnippet(form, clip(url.searchParams.get("product"), 40)!, baseUrl(env, req)) });
 }
 
 function parseJsonColumn(v: unknown): unknown {
@@ -222,7 +241,7 @@ export async function previewReceipt(req: Request, env: Env): Promise<Response> 
   if (!p) return json({ error: "unknown product" }, 404);
   const f = {
     id: 0, product_id: p.id, slug: clip(b.slug, 40) ?? "form", name: clip(b.name, 80) ?? "Contact", active: 1,
-    fields: "{}", notify_to: "[]", send_receipt: 1, success_redirect_url: null, created_at: "", kind: "form", alerts_enabled: 1,
+    fields: "{}", custom_fields: "[]", notify_to: "[]", send_receipt: 1, success_redirect_url: null, created_at: "", kind: "form", alerts_enabled: 1,
     receipt_subject: clip(b.receipt_subject, 150), receipt_body: typeof b.receipt_body === "string" ? b.receipt_body.slice(0, 2000) : null,
   } satisfies Form;
   const msg = receiptEmail(p, f, "you@example.com", "Jane");

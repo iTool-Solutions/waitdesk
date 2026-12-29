@@ -1,4 +1,5 @@
 // Generic forms: POST /submit stores any form's fields as one JSON object per submission.
+import { checkCustomValue, parseCustomFields, type CustomField } from "./custom-fields";
 import { alertEmail, receiptEmail, sendEmail } from "./email";
 import { baseUrl, corsHeaders, readBody, verifyTurnstile, wantsHtml } from "./guard";
 import { getProduct, handleJoin } from "./public";
@@ -16,7 +17,7 @@ const RECEIPT_WINDOW_MINUTES = 60;
 
 const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** Built-in fields with their own checks. Any other key is a custom field. */
+/** Built-in fields with their own checks. Any other key is a custom field, typed if the form defines it. */
 export const STANDARD_FIELDS = ["name", "email", "phone", "subject", "company", "description"] as const;
 export type StandardField = (typeof STANDARD_FIELDS)[number];
 export type FieldRule = "required" | "optional";
@@ -25,6 +26,8 @@ const STRING_LIMITS: Record<string, number> = { name: 120, subject: 200, company
 
 /** Top-level names in a plain HTML form post that are not form fields. */
 const RESERVED = new Set(["product", "form", "website", "cf-turnstile-response", "turnstile", "source", "utm_source", "utm_medium", "utm_campaign"]);
+/** Keys an admin can't give a custom field: they already mean something in /submit or /join. */
+export const RESERVED_KEYS: ReadonlySet<string> = new Set([...RESERVED, ...STANDARD_FIELDS, "message", "ref"]);
 const META_FROM_BODY = ["source", "utm_source", "utm_medium", "utm_campaign"] as const;
 
 export function parseFieldRules(raw: string): Partial<Record<StandardField, FieldRule>> {
@@ -50,8 +53,10 @@ type Cleaned =
   | { ok: true; data: Record<string, unknown>; email: string | null; name: string | null }
   | { ok: false; fields: string[]; reason: string };
 
-/** Applies the hard limits, the standard field checks and the form's required fields. */
-export function validateData(raw: unknown, rules: Partial<Record<StandardField, FieldRule>>, requireEmail: boolean): Cleaned {
+/** Applies the hard limits, the standard and custom field checks and the form's required fields. */
+export function validateData(
+  raw: unknown, rules: Partial<Record<StandardField, FieldRule>>, requireEmail: boolean, custom: CustomField[] = [],
+): Cleaned {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, fields: [], reason: "data must be an object" };
   const entries = Object.entries(raw as Record<string, unknown>);
   if (entries.length > MAX_FIELDS) return { ok: false, fields: [], reason: `at most ${MAX_FIELDS} fields` };
@@ -59,9 +64,18 @@ export function validateData(raw: unknown, rules: Partial<Record<StandardField, 
   const data: Record<string, unknown> = {};
   const bad: string[] = [];
   let email: string | null = null;
+  const defs = new Map(custom.map((f) => [f.key, f]));
 
   for (const [key, value] of entries) {
     if (!KEY_RE.test(key)) { bad.push(key.slice(0, 64)); continue; }
+    if (key === "cf-turnstile-response") continue; // the widget's hidden input, sent along by pages that post every input
+    const def = defs.get(key);
+    if (def) {
+      const v = checkCustomValue(def, value);
+      if (v === null) bad.push(key);
+      else if (v !== undefined) data[key] = v;
+      continue;
+    }
     if (value === null || value === undefined) continue;
 
     if (typeof value === "string") {
@@ -98,6 +112,7 @@ export function validateData(raw: unknown, rules: Partial<Record<StandardField, 
     const present = f === "description" ? data.description !== undefined || data.message !== undefined : data[f] !== undefined;
     if (!present && !bad.includes(f)) bad.push(f);
   }
+  for (const f of custom) if (f.required && !Object.hasOwn(data, f.key) && !bad.includes(f.key)) bad.push(f.key);
 
   if (bad.length) return { ok: false, fields: bad, reason: "invalid or missing fields" };
   if (JSON.stringify(data).length > MAX_BODY_BYTES) return { ok: false, fields: [], reason: "data too large" };
@@ -233,7 +248,7 @@ export async function handleSubmit(req: Request, env: Env, ctx: ExecutionContext
   const rawData = isJson
     ? body.data
     : Object.fromEntries(Object.entries(body).filter(([k]) => !RESERVED.has(k)));
-  const cleaned = validateData(rawData, parseFieldRules(form.fields), !!form.send_receipt);
+  const cleaned = validateData(rawData, parseFieldRules(form.fields), !!form.send_receipt, parseCustomFields(form.custom_fields));
   if (!cleaned.ok) return json({ ok: false, error: "invalid_data", fields: cleaned.fields, reason: cleaned.reason }, 400, cors);
 
   const meta = cleanMeta(isJson ? body.meta : null, body, req.headers.get("referer"));

@@ -3,7 +3,7 @@ import { clip, json, log, normalizeEmail, safeEqual, type Product } from "./util
 import ADMIN_HTML from "./admin-page.html";
 import { confirmEmail, EMAIL_DEFAULTS, EMAIL_FIELDS, sendEmail, welcomeEmail } from "./email";
 import {
-  deleteSubmissions, exportSubmissions, listForms, listSubmissions, MAX_IDS, previewReceipt, readIds, sendFormTest,
+  deleteSubmissions, exportSubmissions, getSnippet, listForms, listSubmissions, MAX_IDS, previewReceipt, readIds, sendFormTest,
   setSubmissionStatus, upsertForm,
 } from "./forms-admin";
 
@@ -336,6 +336,7 @@ export async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext)
   if (path === "/admin/api/test-email" && req.method === "POST") return sendTestEmails(req, url, env);
   if (path === "/admin/api/forms" && req.method === "GET") return listForms(url, env);
   if (path === "/admin/api/forms" && req.method === "POST") return upsertForm(req, env);
+  if (path === "/admin/api/forms/snippet" && req.method === "GET") return getSnippet(req, url, env);
   if (path === "/admin/api/forms/preview" && req.method === "POST") return previewReceipt(req, env);
   if (path === "/admin/api/forms/test-email" && req.method === "POST") return sendFormTest(req, url, env);
   if (path === "/admin/api/submissions" && req.method === "GET") return listSubmissions(url, env);
